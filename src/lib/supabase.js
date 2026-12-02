@@ -344,6 +344,7 @@ export function mapLancamentoFromDb(f) {
     dueDate: f.data_vencimento || '',
     paidAt: f.data_liquidacao || null,
     status: f.situacao || 'pendente',
+    accountId: f.conta_corrente_id || '',
   };
 }
 

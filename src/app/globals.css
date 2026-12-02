@@ -24,3 +24,34 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+.kanban-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #155e75 transparent;
+  scrollbar-gutter: stable;
+}
+
+.kanban-scrollbar::-webkit-scrollbar {
+  height: 8px;
+}
+
+.kanban-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.kanban-scrollbar::-webkit-scrollbar-thumb {
+  background: #164e63;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+.kanban-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #22d3ee;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.kanban-scrollbar::-webkit-scrollbar-button {
+  display: none;
+}

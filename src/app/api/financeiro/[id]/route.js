@@ -22,10 +22,11 @@ async function handleUpdateFinance(request, context, { session, db }) {
   const value = Number(body?.value ?? body?.valor ?? 0);
   const dueDate = body?.dueDate || body?.data_vencimento || '';
   const status = body?.status || body?.situacao || 'pendente';
+  const accountId = body?.accountId || body?.conta_corrente_id || null;
 
-  if (!description || !companyId || value <= 0) {
+  if (!description || !companyId || value <= 0 || (status === 'pago' && !accountId)) {
     return NextResponse.json(
-      { error: 'Descrição, empresa relacionada e valor maior que R$ 0,00 são obrigatórios.' },
+      { error: status === 'pago' && !accountId ? 'Selecione uma conta corrente para registrar esta baixa.' : 'Empresa relacionada, descrição e valor maior que R$ 0,00 são obrigatórios.' },
       { status: 400 }
     );
   }
@@ -68,6 +69,7 @@ async function handleUpdateFinance(request, context, { session, db }) {
     categoria_nome: categoryName,
     subcategoria_nome: subcategoryName || null,
     empresa_id: companyId,
+    conta_corrente_id: status === 'pago' ? accountId : null,
     descricao: description,
     observacoes: notes || null,
     valor: value,
@@ -83,7 +85,7 @@ async function handleUpdateFinance(request, context, { session, db }) {
     .eq('id', id)
     .eq('eliminado', false)
     .select(
-      'id, lote_parcelamento_id, numero_parcela, total_parcelas, tipo, categoria_id, subcategoria_id, categoria_nome, subcategoria_nome, empresa_id, descricao, observacoes, valor, data_vencimento, data_liquidacao, situacao, eliminado'
+      'id, lote_parcelamento_id, numero_parcela, total_parcelas, tipo, categoria_id, subcategoria_id, categoria_nome, subcategoria_nome, empresa_id, conta_corrente_id, descricao, observacoes, valor, data_vencimento, data_liquidacao, situacao, eliminado'
     )
     .single();
 

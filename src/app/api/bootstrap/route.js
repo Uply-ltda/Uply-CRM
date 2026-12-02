@@ -47,6 +47,7 @@ export const GET = withAuth(async (_request, _context, { session, db }) => {
     agendaRes,
     tarefasRes,
     financeiroRes,
+    contasCorrentesRes,
     reposRes,
     arquivosRes,
   ] = await Promise.all([
@@ -136,10 +137,13 @@ export const GET = withAuth(async (_request, _context, { session, db }) => {
       ? db
           .from('lancamentos_financeiros')
           .select(
-            'id, lote_parcelamento_id, numero_parcela, total_parcelas, tipo, categoria_id, subcategoria_id, categoria_nome, subcategoria_nome, empresa_id, descricao, observacoes, valor, data_vencimento, data_liquidacao, situacao, eliminado'
+            'id, lote_parcelamento_id, numero_parcela, total_parcelas, tipo, categoria_id, subcategoria_id, categoria_nome, subcategoria_nome, empresa_id, conta_corrente_id, descricao, observacoes, valor, data_vencimento, data_liquidacao, situacao, eliminado'
           )
           .eq('eliminado', false)
           .order('data_vencimento', { ascending: true })
+      : Promise.resolve({ data: [] }),
+    canAccess('financeiro') || hasPainel
+      ? db.from('contas_correntes').select('id, nome, banco, agencia, numero_conta, saldo_inicial, ativo, eliminado').eq('eliminado', false).order('nome', { ascending: true })
       : Promise.resolve({ data: [] }),
     canAccess('arquivos') || hasPainel
       ? db
@@ -215,6 +219,7 @@ export const GET = withAuth(async (_request, _context, { session, db }) => {
     appointments,
     tasks,
     finances,
+    accounts: (contasCorrentesRes?.data || []).map((a) => ({ id: a.id, name: a.nome, bank: a.banco || '', branch: a.agencia || '', number: a.numero_conta || '', openingBalance: Number(a.saldo_inicial) || 0, active: a.ativo !== false })),
     repos,
   });
 });

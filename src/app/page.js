@@ -385,6 +385,9 @@ export default function App() {
   const [tasks, setTasks] = useState([]);
   const [categories, setCategories] = useState({ entrada: [], saida: [] });
   const [finances, setFinances] = useState([]);
+  const [accounts, setAccounts] = useState([]);
+  const [quickCompanyFromProject, setQuickCompanyFromProject] = useState(false);
+  const [accountModal, setAccountModal] = useState({ open: false, data: { name: '', bank: '', branch: '', number: '', openingBalance: 0 } });
   const [repos, setRepos] = useState([]);
 
   // Sistema de notificações (Toasts discretos)
@@ -435,6 +438,9 @@ export default function App() {
     setTasks([]);
     setCategories({ entrada: [], saida: [] });
     setFinances([]);
+    setAccounts([]);
+    setQuickCompanyFromProject(false);
+    setAccountModal({ open: false, data: { name: '', bank: '', branch: '', number: '', openingBalance: 0 } });
     setRepos([]);
     setActiveMenu('painel');
     setMobileMenuOpen(false);
@@ -549,6 +555,7 @@ export default function App() {
       setAppointments(Array.isArray(data?.appointments) ? data.appointments : []);
       setTasks(Array.isArray(data?.tasks) ? data.tasks : []);
       setFinances(Array.isArray(data?.finances) ? data.finances : []);
+      setAccounts(Array.isArray(data?.accounts) ? data.accounts : []);
       setRepos(Array.isArray(data?.repos) ? data.repos : []);
       return true;
     } catch (err) {
@@ -1323,7 +1330,7 @@ export default function App() {
         </div>
 
         {/* Colunas horizontais com rolagem fluida */}
-        <div className="flex gap-4 overflow-x-auto pb-4 pt-1 select-none">
+        <div className="kanban-scrollbar flex gap-4 overflow-x-auto pb-4 pt-1 select-none">
           {kanbanStages.map((stage) => {
             const stageProjects = filtered.filter((p) => p.stage === stage);
             const totalStageVal = stageProjects.reduce((acc, cur) => acc + (Number(cur.value) || 0), 0);
@@ -2194,8 +2201,8 @@ export default function App() {
   const handleSaveCompany = async (e) => {
     e.preventDefault();
     const d = companyModal.data;
-    if (!d.name.trim() || !d.document.trim() || !d.email.trim()) {
-      addToast('Preencha CPF/CNPJ, Nome/Razão Social e E-mail.', 'error');
+    if (!d.name.trim()) {
+      addToast('Informe pelo menos o nome do cliente.', 'error');
       return;
     }
 
@@ -2220,6 +2227,10 @@ setLoadingAction('saveCompany');
         const createdComp = res?.company || { ...payload, id: 'c_' + Date.now() };
         delete createdComp.initialPassword;
         setCompanies((prev) => [createdComp, ...prev]);
+        if (quickCompanyFromProject) {
+          setProjectModal((prev) => ({ ...prev, data: { ...prev.data, companyId: createdComp.id } }));
+          setProjectFormDirty(true);
+        }
         if (res?.industryName && !industries.includes(res.industryName)) {
           setIndustries((prev) => [...prev, res.industryName]);
         }
@@ -2238,6 +2249,7 @@ setLoadingAction('saveCompany');
         addToast('Cadastro da empresa atualizado!', 'success');
       }
       setCompanyModal({ open: false, mode: 'create', data: null });
+      setQuickCompanyFromProject(false);
     } catch (err) {
       handleApiError(err, 'Erro ao salvar empresa.');
     } finally {
@@ -2655,7 +2667,7 @@ setLoadingAction('saveUser');
   // ==========================================
   // 6. MÓDULO: FINANCEIRO (PAGAR, RECEBER, PARCELAS E CATEGORIAS)
   // ==========================================
-  const [financeTab, setFinanceTab] = useState('receber'); // 'receber' | 'pagar' | 'cat_entrada' | 'cat_saida'
+  const [financeTab, setFinanceTab] = useState('receber'); // receber, pagar, lançamentos, caixa, contas e categorias
   const [finFilterSearch, setFinFilterSearch] = useState('');
   const [finFilterStatus, setFinFilterStatus] = useState('todos');
   const [finFilterMinVal, setFinFilterMinVal] = useState('');
@@ -2675,6 +2687,7 @@ setLoadingAction('saveUser');
       data: item
         ? {
             ...item,
+            accountId: item.accountId || '',
             generateInstallments: false,
             installmentCount: 2,
             installmentRule: '30dias',
@@ -2688,6 +2701,7 @@ setLoadingAction('saveUser');
             category: defaultCat,
             subcategory: defaultSub,
             companyId: companies[0]?.id || '',
+            accountId: accounts[0]?.id || '',
             description: '',
             notes: '',
             value: 0,
@@ -2739,8 +2753,8 @@ setLoadingAction('saveUser');
   const handleSaveFinance = async (e) => {
     e.preventDefault();
     const d = financeModal.data;
-    if (!d.description.trim() || !d.companyId || d.value <= 0) {
-      addToast('Informe descrição, empresa relacionada e um valor maior que R$ 0,00.', 'error');
+    if (!d.description.trim() || !d.companyId || d.value <= 0 || (d.status === 'pago' && !d.accountId)) {
+      addToast(d.status === 'pago' && !d.accountId ? 'Selecione a conta corrente usada na baixa.' : 'Informe a empresa relacionada, a descrição e um valor maior que R$ 0,00.', 'error');
       return;
     }
 setLoadingAction('saveFinance');
@@ -2807,10 +2821,10 @@ setLoadingAction('saveFinance');
   };
 
   const renderFinanceiro = () => {
-    const isEntryOrOutTab = financeTab === 'receber' || financeTab === 'pagar';
+    const isEntryOrOutTab = ['receber', 'pagar', 'lancamentos'].includes(financeTab);
 
     const filteredFinances = finances.filter((f) => {
-      if (f.type !== financeTab) return false;
+      if (financeTab !== 'lancamentos' && f.type !== financeTab) return false;
       if (finFilterStatus !== 'todos' && f.status !== finFilterStatus) return false;
       if (finFilterMinVal !== '' && f.value < Number(finFilterMinVal)) return false;
       if (finFilterMaxVal !== '' && f.value > Number(finFilterMaxVal)) return false;
@@ -2835,22 +2849,30 @@ setLoadingAction('saveFinance');
               Contas a pagar, contas a receber, geração inteligente de parcelas e estrutura de categorias.
             </p>
           </div>
-          {isEntryOrOutTab && (
+          {financeTab === 'lancamentos' ? (
+            <div className="flex gap-2">
+              <button onClick={() => openFinanceModal('receber')} className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-600 text-xs font-bold text-white"><Plus className="w-4 h-4" /> Nova Entrada</button>
+              <button onClick={() => openFinanceModal('pagar')} className="flex items-center gap-2 px-3 py-2 rounded-xl bg-rose-600 text-xs font-bold text-white"><Plus className="w-4 h-4" /> Nova Saída</button>
+            </div>
+          ) : isEntryOrOutTab && (
             <button
-              onClick={() => openFinanceModal(financeTab)}
+              onClick={() => openFinanceModal(financeTab === 'pagar' ? 'pagar' : 'receber')}
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-xs font-bold text-white shadow-lg shadow-cyan-500/20"
             >
               <Plus className="w-4 h-4" />
-              {financeTab === 'receber' ? 'Nova Conta a Receber' : 'Nova Conta a Pagar'}
+              {financeTab === 'pagar' ? 'Nova Conta a Pagar' : financeTab === 'receber' ? 'Nova Conta a Receber' : 'Novo Lançamento'}
             </button>
           )}
         </div>
 
-        {/* Sub-navegação das 4 áreas do Financeiro */}
+        {/* Navegação do financeiro */}
         <div className="flex flex-wrap gap-2 bg-[#0B1221] p-2 rounded-2xl border border-slate-800/80">
           {[
             { id: 'receber', label: 'Contas a Receber' },
             { id: 'pagar', label: 'Contas a Pagar' },
+            { id: 'lancamentos', label: 'Lançamentos' },
+            { id: 'caixa', label: 'Caixa Real' },
+            { id: 'contas', label: 'Contas Correntes' },
             { id: 'cat_entrada', label: 'Categorias de Entrada' },
             { id: 'cat_saida', label: 'Categorias de Saída' }
           ].map((tab) => (
@@ -3006,6 +3028,49 @@ setLoadingAction('saveFinance');
               </div>
             </div>
           </>
+        ) : ['caixa', 'contas'].includes(financeTab) ? (
+          <div className="space-y-4">
+            {financeTab === 'contas' && (
+              <form onSubmit={async (e) => {
+                e.preventDefault();
+                const d = accountModal.data;
+                if (!d.name.trim()) return addToast('Informe o nome da conta corrente.', 'error');
+                setLoadingAction('saveAccount');
+                try {
+                  const result = await apiFetch('/api/financeiro/contas', { method: 'POST', body: d });
+                  setAccounts((prev) => [...prev, result.account]);
+                  setAccountModal({ open: false, data: { name: '', bank: '', branch: '', number: '', openingBalance: 0 } });
+                  addToast('Conta corrente cadastrada.', 'success');
+                } catch (err) { handleApiError(err, 'Erro ao cadastrar conta corrente.'); }
+                finally { setLoadingAction(null); }
+              }} className="grid grid-cols-1 sm:grid-cols-6 gap-3 bg-[#0B1221] border border-slate-800 rounded-2xl p-4">
+                <input aria-label="Nome da conta" required placeholder="Nome da conta *" value={accountModal.data.name} onChange={(e) => setAccountModal((p) => ({ ...p, data: { ...p.data, name: e.target.value } }))} className="bg-[#060A12] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white" />
+                <input aria-label="Banco" placeholder="Banco" value={accountModal.data.bank} onChange={(e) => setAccountModal((p) => ({ ...p, data: { ...p.data, bank: e.target.value } }))} className="bg-[#060A12] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white" />
+                <input aria-label="Agência" placeholder="Agência" value={accountModal.data.branch} onChange={(e) => setAccountModal((p) => ({ ...p, data: { ...p.data, branch: e.target.value } }))} className="bg-[#060A12] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white" />
+                <input aria-label="Número da conta" placeholder="Número da conta" value={accountModal.data.number} onChange={(e) => setAccountModal((p) => ({ ...p, data: { ...p.data, number: e.target.value } }))} className="bg-[#060A12] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white" />
+                <input aria-label="Saldo inicial" type="number" step="0.01" placeholder="Saldo inicial" value={accountModal.data.openingBalance} onChange={(e) => setAccountModal((p) => ({ ...p, data: { ...p.data, openingBalance: Number(e.target.value) || 0 } }))} className="bg-[#060A12] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white" />
+                <button disabled={loadingAction === 'saveAccount'} className="rounded-xl bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-60">Adicionar conta</button>
+              </form>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {accounts.map((account) => {
+                const movements = finances.filter((f) => f.status === 'pago' && f.accountId === account.id);
+                const balance = movements.reduce((total, f) => total + (f.type === 'receber' ? Number(f.value) : -Number(f.value)), Number(account.openingBalance) || 0);
+                return <div key={account.id} className="bg-[#0B1221] border border-slate-800 rounded-2xl p-5">
+                  <p className="text-xs uppercase tracking-wider text-cyan-300 font-bold">{account.name}</p>
+                  <p className="text-sm text-slate-400 mt-1">{[account.bank, account.branch && `Ag. ${account.branch}`, account.number && `Conta ${account.number}`].filter(Boolean).join(' • ') || 'Conta corrente'}</p>
+                  <p className="text-2xl font-bold font-mono text-emerald-300 mt-4">{formatCurrencyBRL(balance)}</p>
+                  <p className="text-[11px] text-slate-500 mt-1">Saldo inicial {formatCurrencyBRL(account.openingBalance)} · {movements.length} baixa(s)</p>
+                </div>;
+              })}
+              {accounts.length === 0 && <p className="text-sm text-slate-400 p-5">Cadastre uma conta corrente para acompanhar o caixa real.</p>}
+            </div>
+            {financeTab === 'caixa' && <div className="bg-[#0B1221] border border-slate-800 rounded-2xl overflow-x-auto">
+              <table className="w-full text-left text-xs"><thead className="bg-[#060A12] text-slate-400 uppercase"><tr><th className="p-3">Data</th><th className="p-3">Conta</th><th className="p-3">Movimento</th><th className="p-3">Categoria</th><th className="p-3 text-right">Valor</th></tr></thead><tbody className="divide-y divide-slate-800">
+                {finances.filter((f) => f.status === 'pago' && f.accountId).sort((a, b) => String(b.paidAt || '').localeCompare(String(a.paidAt || ''))).map((f) => <tr key={f.id}><td className="p-3">{formatDateBR(f.paidAt)}</td><td className="p-3">{accounts.find((a) => a.id === f.accountId)?.name || 'Conta'}</td><td className="p-3">{f.description}</td><td className="p-3">{f.category}{f.subcategory ? ` / ${f.subcategory}` : ''}</td><td className={`p-3 text-right font-mono ${f.type === 'receber' ? 'text-emerald-300' : 'text-rose-300'}`}>{f.type === 'receber' ? '+' : '−'}{formatCurrencyBRL(f.value)}</td></tr>)}
+              </tbody></table>
+            </div>}
+          </div>
         ) : (
           /* Gestão de Categorias e Subcategorias de Entrada ou Saída */
           <div className="bg-[#0B1221] border border-slate-800/80 rounded-2xl p-5 space-y-5">
@@ -3926,12 +3991,16 @@ setLoadingAction('saveRepo');
                     }}
                     className="w-full bg-[#070C17] border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white"
                   >
+                    <option value="">Selecione um cliente...</option>
                     {companies.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.tradeName || c.name}
                       </option>
                     ))}
                   </select>
+                  {canDo('empresas', 'create') && <button type="button" onClick={() => { setQuickCompanyFromProject(true); openCompanyModal('create'); }} className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-300 hover:text-cyan-200">
+                    <Plus className="w-3.5 h-3.5" /> Cadastrar cliente nesta tela
+                  </button>}
                 </div>
 
                 <div>
@@ -4218,16 +4287,16 @@ setLoadingAction('saveRepo');
       {/* MODAL DE EMPRESAS (CLIENTES / FORNECEDORES) */}
       {/* ========================================== */}
       {companyModal.open && companyModal.data && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className={`fixed inset-0 ${quickCompanyFromProject ? 'z-[60]' : 'z-50'} bg-black/75 backdrop-blur-sm flex items-center justify-center p-4`}>
           <div className="bg-[#0B1221] border border-slate-700 rounded-2xl max-w-3xl w-full p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
               <h3 className="text-lg font-bold text-white">
                 {companyModal.mode === 'create'
-                  ? 'Cadastrar Empresa (Cliente / Fornecedor)'
+                  ? quickCompanyFromProject ? 'Cadastro rápido de Cliente' : 'Cadastrar Empresa (Cliente / Fornecedor)'
                   : 'Editar Cadastro da Empresa'}
               </h3>
               <button
-                onClick={() => setCompanyModal({ open: false, mode: 'create', data: null })}
+                onClick={() => { setCompanyModal({ open: false, mode: 'create', data: null }); setQuickCompanyFromProject(false); }}
                 className="text-slate-400 hover:text-white"
               >
                 <X className="w-5 h-5" />
@@ -4258,11 +4327,10 @@ setLoadingAction('saveRepo');
 
                 <div>
                   <label className="block text-xs font-semibold uppercase text-slate-300 mb-1">
-                    {companyModal.data.personType} <span className="text-emerald-400">*</span>
+                    {companyModal.data.personType}
                   </label>
                   <input
                     type="text"
-                    required
                     value={companyModal.data.document}
                     onChange={(e) => {
                       const formatted =
@@ -4650,11 +4718,10 @@ setLoadingAction('saveRepo');
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold uppercase text-slate-300 mb-1">
-                    E-mail <span className="text-emerald-400">*</span>
+                    E-mail
                   </label>
                   <input
                     type="email"
-                    required
                     value={companyModal.data.email}
                     onChange={(e) =>
                       setCompanyModal((prev) => ({
@@ -5222,6 +5289,16 @@ setLoadingAction('saveRepo');
                     <option value="cancelado">Cancelado</option>
                   </select>
                 </div>
+                {financeModal.data.status === 'pago' && (
+                  <div className="sm:col-span-3">
+                    <label className="block text-xs font-semibold uppercase text-slate-300 mb-1.5">Conta corrente da baixa</label>
+                    <select value={financeModal.data.accountId || ''} onChange={(e) => setFinanceModal((prev) => ({ ...prev, data: { ...prev.data, accountId: e.target.value } }))} className="w-full bg-[#070C17] border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white">
+                      <option value="">Selecione a conta...</option>
+                      {accounts.map((account) => <option key={account.id} value={account.id}>{account.name}{account.bank ? ` · ${account.bank}` : ''}</option>)}
+                    </select>
+                    {accounts.length === 0 && <p className="text-[11px] text-amber-300 mt-1">Cadastre uma conta corrente na aba Contas Correntes antes de dar baixa.</p>}
+                  </div>
+                )}
               </div>
 
               {/* Opção de gerar parcelas automaticamente */}

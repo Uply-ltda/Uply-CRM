@@ -116,9 +116,9 @@ export const POST = withAuthAndPermission(
     const tradeName = (body?.tradeName || body?.nome_fantasia || '').trim();
     const email = (body?.email || '').trim();
 
-    if (!name || !document || !email) {
+    if (!name) {
       return NextResponse.json(
-        { error: 'CPF/CNPJ, Nome/Razão Social e E-mail são obrigatórios.' },
+        { error: 'Informe o nome do cliente.' },
         { status: 400 }
       );
     }
@@ -191,7 +191,7 @@ export const POST = withAuthAndPermission(
 
     const insertCompany = {
       tipo_pessoa: personType,
-      documento: document,
+      documento: document || null,
       nome_razao_social: name,
       nome_fantasia: tradeName || null,
       cep: body?.cep || null,
@@ -201,7 +201,7 @@ export const POST = withAuthAndPermission(
       ramo_atividade_id: industryId,
       ramo_atividade_nome: industryName || null,
       nome_responsavel_principal: primaryResp || null,
-      email,
+      email: email || null,
       telefone: body?.phone || body?.telefone || null,
       senha_portal_hash: senhaPortalHash,
       possui_senha_salva: Boolean(senhaPortalHash),

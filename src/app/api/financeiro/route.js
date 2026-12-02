@@ -49,7 +49,7 @@ export const GET = withAuthAndPermission(
       db
         .from('lancamentos_financeiros')
         .select(
-          'id, lote_parcelamento_id, numero_parcela, total_parcelas, tipo, categoria_id, subcategoria_id, categoria_nome, subcategoria_nome, empresa_id, descricao, observacoes, valor, data_vencimento, data_liquidacao, situacao, eliminado'
+          'id, lote_parcelamento_id, numero_parcela, total_parcelas, tipo, categoria_id, subcategoria_id, categoria_nome, subcategoria_nome, empresa_id, conta_corrente_id, descricao, observacoes, valor, data_vencimento, data_liquidacao, situacao, eliminado'
         )
         .eq('eliminado', false)
         .order('data_vencimento', { ascending: true }),
@@ -93,10 +93,11 @@ export const POST = withAuthAndPermission(
     const totalValue = Number(body?.value ?? body?.valor ?? 0);
     const dueDate = body?.dueDate || body?.data_vencimento || new Date().toISOString().split('T')[0];
     const status = body?.status || body?.situacao || 'pendente';
+    const accountId = body?.accountId || body?.conta_corrente_id || null;
 
-    if (!description || !companyId || totalValue <= 0) {
+    if (!description || !companyId || totalValue <= 0 || (status === 'pago' && !accountId)) {
       return NextResponse.json(
-        { error: 'Descrição, empresa relacionada e valor maior que R$ 0,00 são obrigatórios.' },
+        { error: status === 'pago' && !accountId ? 'Selecione a conta corrente que recebeu ou pagou este valor.' : 'Empresa relacionada, descrição e valor maior que R$ 0,00 são obrigatórios.' },
         { status: 400 }
       );
     }
@@ -156,6 +157,7 @@ export const POST = withAuthAndPermission(
         categoria_nome: categoryName,
         subcategoria_nome: subcategoryName || null,
         empresa_id: companyId,
+        conta_corrente_id: status === 'pago' ? accountId : null,
         descricao: inst.description || `${description} (Parcela ${idx + 1}/${installments.length})`,
         observacoes: notes || null,
         valor: Number(inst.value || 0),
@@ -169,7 +171,7 @@ export const POST = withAuthAndPermission(
         .from('lancamentos_financeiros')
         .insert(rowsToInsert)
         .select(
-          'id, lote_parcelamento_id, numero_parcela, total_parcelas, tipo, categoria_id, subcategoria_id, categoria_nome, subcategoria_nome, empresa_id, descricao, observacoes, valor, data_vencimento, data_liquidacao, situacao, eliminado'
+          'id, lote_parcelamento_id, numero_parcela, total_parcelas, tipo, categoria_id, subcategoria_id, categoria_nome, subcategoria_nome, empresa_id, conta_corrente_id, descricao, observacoes, valor, data_vencimento, data_liquidacao, situacao, eliminado'
         );
 
       if (rowsErr || !createdRows) {
@@ -210,6 +212,7 @@ export const POST = withAuthAndPermission(
       categoria_nome: categoryName,
       subcategoria_nome: subcategoryName || null,
       empresa_id: companyId,
+      conta_corrente_id: status === 'pago' ? accountId : null,
       descricao: description,
       observacoes: notes || null,
       valor: totalValue,
@@ -223,7 +226,7 @@ export const POST = withAuthAndPermission(
       .from('lancamentos_financeiros')
       .insert(singlePayload)
       .select(
-        'id, lote_parcelamento_id, numero_parcela, total_parcelas, tipo, categoria_id, subcategoria_id, categoria_nome, subcategoria_nome, empresa_id, descricao, observacoes, valor, data_vencimento, data_liquidacao, situacao, eliminado'
+        'id, lote_parcelamento_id, numero_parcela, total_parcelas, tipo, categoria_id, subcategoria_id, categoria_nome, subcategoria_nome, empresa_id, conta_corrente_id, descricao, observacoes, valor, data_vencimento, data_liquidacao, situacao, eliminado'
       )
       .single();
 

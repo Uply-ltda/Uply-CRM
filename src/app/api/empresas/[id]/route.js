@@ -29,9 +29,9 @@ async function handleUpdateCompany(request, context, { session, db }) {
   const tradeName = (body?.tradeName || body?.nome_fantasia || '').trim();
   const email = (body?.email || '').trim();
 
-  if (!name || !document || !email) {
+  if (!name) {
     return NextResponse.json(
-      { error: 'CPF/CNPJ, Nome/Razão Social e E-mail são obrigatórios.' },
+      { error: 'Informe pelo menos o nome do cliente.' },
       { status: 400 }
     );
   }
@@ -97,7 +97,7 @@ async function handleUpdateCompany(request, context, { session, db }) {
   const nowIso = new Date().toISOString();
   const updateFields = {
     tipo_pessoa: personType,
-    documento: document,
+    documento: document || null,
     nome_razao_social: name,
     nome_fantasia: tradeName || null,
     cep: body?.cep || null,
@@ -107,7 +107,7 @@ async function handleUpdateCompany(request, context, { session, db }) {
     ramo_atividade_id: industryId,
     ramo_atividade_nome: industryName || null,
     nome_responsavel_principal: primaryResp || null,
-    email,
+    email: email || null,
     telefone: body?.phone || body?.telefone || null,
     slug: createSlug(body?.slug || tradeName || name) || `empresa-${id.slice(0, 6)}`,
     chave_pix: body?.pixKey || body?.chave_pix || null,
