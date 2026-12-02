@@ -35,6 +35,7 @@ export const GET = withAuth(async (_request, _context, { session, db }) => {
   // Nunca seleciona senha_hash nem senha_portal_hash
   const [
     etapasRes,
+    pipesRes,
     ramosRes,
     catRes,
     subcatRes,
@@ -53,9 +54,12 @@ export const GET = withAuth(async (_request, _context, { session, db }) => {
   ] = await Promise.all([
     db
       .from('etapas_kanban')
-      .select('id, nome, ordem, cor_hex, exige_confirmacao_critica, eliminado')
+      .select('id, nome, ordem, pipeline_id, cor_hex, exige_confirmacao_critica, eliminado')
       .eq('eliminado', false)
       .order('ordem', { ascending: true }),
+    canAccess('kanban') || hasPainel
+      ? db.from('pipes_kanban').select('id, nome, ordem, ativo, eliminado').eq('eliminado', false).eq('ativo', true).order('ordem', { ascending: true })
+      : Promise.resolve({ data: [] }),
     db
       .from('ramos_atividade')
       .select('id, nome, eliminado')
@@ -165,6 +169,7 @@ export const GET = withAuth(async (_request, _context, { session, db }) => {
 
   const etapasRows = etapasRes?.data || [];
   const kanbanStages = etapasRows.map((e) => e.nome).filter(Boolean);
+  const kanbanPipes = pipesRes?.data || [];
 
   const ramosRows = ramosRes?.data || [];
   const industries = ramosRows.map((r) => r.nome).filter(Boolean);
@@ -210,6 +215,7 @@ export const GET = withAuth(async (_request, _context, { session, db }) => {
     currentUser: currentUserDto,
     kanbanStages,
     kanbanStageObjects: etapasRows,
+    kanbanPipes,
     industries,
     industryObjects: ramosRows,
     categories,

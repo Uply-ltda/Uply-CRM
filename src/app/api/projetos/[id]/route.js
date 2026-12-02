@@ -36,7 +36,13 @@ async function handleUpdateProject(request, context, { session, db }) {
     updateFields.descricao_escopo = body.description ?? body.descricao_escopo ?? null;
   }
 
-  if (body?.stage !== undefined || body?.etapa_nome !== undefined) {
+  if (body?.stageId !== undefined || body?.etapa_id !== undefined) {
+    const stageId = body.stageId || body.etapa_id;
+    const { data: stage, error: stageError } = await db.from('etapas_kanban').select('id, nome').eq('id', stageId).eq('eliminado', false).maybeSingle();
+    if (stageError || !stage) return NextResponse.json({ error: stageError?.message || 'A etapa selecionada não está mais disponível.' }, { status: 400 });
+    updateFields.etapa_id = stage.id;
+    updateFields.etapa_nome = stage.nome;
+  } else if (body?.stage !== undefined || body?.etapa_nome !== undefined) {
     const stageName = (body.stage ?? body.etapa_nome ?? '').trim();
     updateFields.etapa_nome = stageName;
 

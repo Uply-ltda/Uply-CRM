@@ -38,6 +38,7 @@ export const POST = withAuthAndPermission(
     const companyId = body?.companyId || body?.empresa_id || null;
     const responsibleId = body?.responsibleId || body?.responsavel_id || null;
     const stageName = (body?.stage || body?.etapa_nome || 'Projeção').trim();
+    let stageId = body?.stageId || body?.etapa_id || null;
     const deadline = body?.deadline || body?.prazo_estimado || null;
     const value = Number(body?.value ?? body?.valor ?? 0);
     const description = body?.description ?? body?.descricao_escopo ?? '';
@@ -49,8 +50,12 @@ export const POST = withAuthAndPermission(
       );
     }
 
-    let stageId = body?.stageId || body?.etapa_id || null;
-    if (stageName && !stageId) {
+    let resolvedStage = null;
+    if (stageId) {
+      const { data } = await db.from('etapas_kanban').select('id, nome').eq('id', stageId).eq('eliminado', false).maybeSingle();
+      resolvedStage = data;
+      if (!resolvedStage) return NextResponse.json({ error: 'A etapa selecionada não está mais disponível.' }, { status: 400 });
+    } else if (stageName) {
       const { data: stageRows } = await db
         .from('etapas_kanban')
         .select('id, nome')
@@ -59,6 +64,7 @@ export const POST = withAuthAndPermission(
         .limit(1);
       if (Array.isArray(stageRows) && stageRows.length > 0) {
         stageId = stageRows[0].id;
+        resolvedStage = stageRows[0];
       }
     }
 
@@ -67,7 +73,7 @@ export const POST = withAuthAndPermission(
       empresa_id: companyId,
       responsavel_id: responsibleId,
       etapa_id: stageId,
-      etapa_nome: stageName,
+      etapa_nome: resolvedStage?.nome || stageName,
       prazo_estimado: deadline || null,
       valor: value,
       descricao_escopo: description || null,

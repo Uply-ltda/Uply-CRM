@@ -377,6 +377,9 @@ export default function App() {
   // Estados principais de dados (carregados do Supabase via /api/bootstrap)
   const [currentUser, setCurrentUser] = useState(null);
   const [kanbanStages, setKanbanStages] = useState([]);
+  const [kanbanStageObjects, setKanbanStageObjects] = useState([]);
+  const [kanbanPipes, setKanbanPipes] = useState([]);
+  const [activePipeId, setActivePipeId] = useState('');
   const [users, setUsers] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [industries, setIndustries] = useState([]);
@@ -430,6 +433,9 @@ export default function App() {
     setIsAuthenticated(false);
     setCurrentUser(null);
     setKanbanStages([]);
+    setKanbanStageObjects([]);
+    setKanbanPipes([]);
+    setActivePipeId('');
     setUsers([]);
     setCompanies([]);
     setIndustries([]);
@@ -544,6 +550,11 @@ export default function App() {
         setCurrentUser((prev) => ({ ...(prev || {}), ...data.currentUser }));
       }
       setKanbanStages(Array.isArray(data?.kanbanStages) ? data.kanbanStages : []);
+      const stageObjects = Array.isArray(data?.kanbanStageObjects) ? data.kanbanStageObjects : [];
+      const pipes = Array.isArray(data?.kanbanPipes) ? data.kanbanPipes : [];
+      setKanbanStageObjects(stageObjects);
+      setKanbanPipes(pipes);
+      setActivePipeId((previous) => pipes.some((pipe) => pipe.id === previous) ? previous : pipes[0]?.id || '');
       setIndustries(Array.isArray(data?.industries) ? data.industries : []);
       setCategories({
         entrada: data?.categories?.entrada || [],
@@ -844,20 +855,20 @@ export default function App() {
             </button>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2.5">
-            {kanbanStages.map((stage) => {
-              const count = projects.filter((p) => p.stage === stage).length;
+            {kanbanStageObjects.map((stage) => {
+              const count = projects.filter((p) => p.stageId === stage.id || (!p.stageId && p.stage === stage.nome)).length;
               const stageSum = projects
-                .filter((p) => p.stage === stage)
+                .filter((p) => p.stageId === stage.id || (!p.stageId && p.stage === stage.nome))
                 .reduce((acc, cur) => acc + (Number(cur.value) || 0), 0);
               return (
                 <div
-                  key={stage}
+                  key={stage.id}
                   onClick={() => handleNavigate('kanban')}
                   className="bg-[#060A12] border border-slate-800/90 hover:border-cyan-500/40 rounded-xl p-3 cursor-pointer transition-all flex flex-col justify-between"
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-medium text-slate-300 leading-tight line-clamp-2">
-                      {stage}
+                      {stage.nome}
                     </span>
                     <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-cyan-500/15 text-cyan-300 shrink-0">
                       {count}
@@ -1105,6 +1116,37 @@ export default function App() {
   const [projectFormDirty, setProjectFormDirty] = useState(false);
   const [stagesModalOpen, setStagesModalOpen] = useState(false);
   const [newStageNameInput, setNewStageNameInput] = useState('');
+  const [newPipeNameInput, setNewPipeNameInput] = useState('');
+  const [managerPipeId, setManagerPipeId] = useState('');
+  const activePipeStages = kanbanStageObjects.filter((stage) => stage.pipeline_id === activePipeId);
+  const managerPipeStages = kanbanStageObjects.filter((stage) => stage.pipeline_id === managerPipeId);
+  const getProjectPipeId = (project) => {
+    const stage = kanbanStageObjects.find((item) => item.id === project.stageId) ||
+      kanbanStageObjects.find((item) => item.nome === project.stage);
+    return stage?.pipeline_id || '';
+  };
+
+  const handleAddKanbanPipe = async (e) => {
+    e.preventDefault();
+    const name = newPipeNameInput.trim();
+    if (!name) return;
+    if (!canDo('kanban', 'create')) return addToast('Você não tem permissão para incluir pipes no Kanban.', 'error');
+    setLoadingAction('addPipe');
+    try {
+      const result = await apiFetch('/api/kanban/pipes', { method: 'POST', body: { name } });
+      const created = result?.pipe;
+      if (!created?.id) throw new Error('O servidor não retornou o pipe criado.');
+      setKanbanPipes((previous) => [...previous, created]);
+      setActivePipeId(created.id);
+      setManagerPipeId(created.id);
+      setNewPipeNameInput('');
+      addToast(`Pipe "${created.nome}" criado. Agora adicione as colunas dele.`, 'success');
+    } catch (err) {
+      handleApiError(err, 'Erro ao criar pipe do Kanban.');
+    } finally {
+      setLoadingAction(null);
+    }
+  };
 
   const handleAddKanbanStage = async (e) => {
     e.preventDefault();
@@ -1114,18 +1156,25 @@ export default function App() {
       addToast('Você não tem permissão para incluir etapas no Kanban.', 'error');
       return;
     }
-    if (kanbanStages.some((s) => s.toLowerCase() === trimmed.toLowerCase())) {
-      addToast('Já existe uma etapa com este nome no Kanban.', 'error');
+    const pipeId = managerPipeId || activePipeId;
+    if (!pipeId) {
+      addToast('Crie ou selecione um pipe antes de adicionar colunas.', 'error');
+      return;
+    }
+    if (kanbanStageObjects.some((stage) => stage.pipeline_id === pipeId && stage.nome.toLowerCase() === trimmed.toLowerCase())) {
+      addToast('Já existe uma coluna com este nome neste pipe.', 'error');
       return;
     }
     setLoadingAction('addStage');
     try {
       const data = await apiFetch('/api/kanban/etapas', {
         method: 'POST',
-        body: { name: trimmed }
+        body: { name: trimmed, pipeId }
       });
       const stageName = data?.stage || trimmed;
-      setKanbanStages((prev) => (prev.includes(stageName) ? prev : [...prev, stageName]));
+      const stageObject = data?.stageObject;
+      if (stageObject) setKanbanStageObjects((prev) => [...prev, stageObject]);
+      setKanbanStages((prev) => [...prev, stageName]);
       setNewStageNameInput('');
       addToast(`Etapa "${stageName}" adicionada ao Kanban!`, 'success');
     } catch (err) {
@@ -1136,43 +1185,51 @@ export default function App() {
   };
 
   const handleRemoveKanbanStage = (stageToRemove) => {
+    const stageObj = typeof stageToRemove === 'string'
+      ? kanbanStageObjects.find((stage) => stage.nome === stageToRemove && stage.pipeline_id === (managerPipeId || activePipeId))
+      : stageToRemove;
+    if (!stageObj) return;
     if (!canDo('kanban', 'delete')) {
       addToast('Você não tem permissão para remover etapas do Kanban.', 'error');
       return;
     }
-    if (kanbanStages.length <= 1) {
-      addToast('O Kanban precisa manter pelo menos uma etapa ativa.', 'error');
+    const pipeStages = kanbanStageObjects.filter((stage) => stage.pipeline_id === stageObj.pipeline_id && stage.id !== stageObj.id);
+    if (pipeStages.length === 0) {
+      addToast('Cada pipe precisa manter pelo menos uma coluna.', 'error');
       return;
     }
-    const fallbackStage = kanbanStages.find((s) => s !== stageToRemove) || kanbanStages[0];
-    const linkedProjects = projects.filter((p) => p.stage === stageToRemove);
+    const fallbackStage = pipeStages[0];
+    const linkedProjects = projects.filter((p) => p.stageId === stageObj.id || (!p.stageId && p.stage === stageObj.nome));
 
     askConfirmation({
-      title: `Remover etapa "${stageToRemove}"?`,
+      title: `Remover coluna "${stageObj.nome}"?`,
       description:
         linkedProjects.length > 0
-          ? `Existem ${linkedProjects.length} projeto(s) nesta etapa. Ao confirmar, eles serão movidos automaticamente para "${fallbackStage}".`
-          : `Confirma a exclusão da etapa "${stageToRemove}" do quadro Kanban?`,
-      confirmLabel: 'Remover Etapa',
+          ? `Existem ${linkedProjects.length} projeto(s) nesta coluna. Ao confirmar, eles serão movidos para "${fallbackStage.nome}" dentro do mesmo pipe.`
+          : `Confirma a exclusão da coluna "${stageObj.nome}" deste pipe?`,
+      confirmLabel: 'Remover Coluna',
       variant: 'danger',
       onConfirm: async () => {
         try {
-          await apiFetch(`/api/kanban/etapas?name=${encodeURIComponent(stageToRemove)}`, {
+          await apiFetch(`/api/kanban/etapas?id=${encodeURIComponent(stageObj.id)}&pipeId=${encodeURIComponent(stageObj.pipeline_id)}`, {
             method: 'DELETE'
           });
-          setKanbanStages((prev) => prev.filter((s) => s !== stageToRemove));
-          // Recarrega os projetos do banco (a RPC move os projetos vinculados para outra etapa)
+          setKanbanStageObjects((prev) => prev.filter((stage) => stage.id !== stageObj.id));
+          setKanbanStages((prev) => {
+            const index = prev.indexOf(stageObj.nome);
+            return index < 0 ? prev : [...prev.slice(0, index), ...prev.slice(index + 1)];
+          });
           if (linkedProjects.length > 0) {
             try {
               const proj = await apiFetch('/api/projetos');
               setProjects(Array.isArray(proj?.projects) ? proj.projects : []);
             } catch {
               setProjects((prev) =>
-                prev.map((p) => (p.stage === stageToRemove ? { ...p, stage: fallbackStage } : p))
+                prev.map((p) => (p.stageId === stageObj.id ? { ...p, stageId: fallbackStage.id, stage: fallbackStage.nome } : p))
               );
             }
           }
-          addToast(`Etapa "${stageToRemove}" removida do Kanban.`, 'info');
+          addToast(`Coluna "${stageObj.nome}" removida do pipe.`, 'info');
         } catch (err) {
           handleApiError(err, 'Erro ao remover etapa do Kanban.');
         }
@@ -1189,12 +1246,16 @@ export default function App() {
       addToast('Você não tem permissão para editar projetos.', 'error');
       return;
     }
+    if (mode === 'create' && activePipeStages.length === 0) {
+      addToast('Adicione ao menos uma coluna ao pipe selecionado antes de cadastrar projetos.', 'error');
+      return;
+    }
     setProjectFormDirty(false);
     setProjectModal({
       open: true,
       mode,
       data: project
-        ? { ...project }
+        ? { ...project, stageId: project.stageId || kanbanStageObjects.find((stage) => stage.nome === project.stage)?.id || '' }
         : {
             id: '',
             name: '',
@@ -1202,43 +1263,46 @@ export default function App() {
             responsibleId: users[0]?.id || '',
             deadline: addDays(TODAY_ISO, 30),
             value: 0,
-            stage: kanbanStages[0] || 'Projeção',
+            stageId: activePipeStages[0]?.id || '',
+            stage: activePipeStages[0]?.nome || kanbanStages[0] || 'Projeção',
             description: ''
           }
     });
   };
 
-  const handleMoveProjectStage = (project, newStage) => {
+  const handleMoveProjectStage = (project, newStageId) => {
     if (!canDo('kanban', 'edit')) {
       addToast('Seu usuário não possui permissão para mover projetos no Kanban.', 'error');
       return;
     }
-    if (project.stage === newStage) return;
+    if (project.stageId === newStageId) return;
+    const newStage = kanbanStageObjects.find((stage) => stage.id === newStageId);
+    if (!newStage) return;
 
     const executeMove = async () => {
       try {
         const data = await apiFetch(`/api/projetos/${project.id}`, {
           method: 'PATCH',
-          body: { stage: newStage }
+          body: { stageId: newStage.id }
         });
-        const updated = data?.project || { ...project, stage: newStage };
+        const updated = data?.project || { ...project, stageId: newStage.id, stage: newStage.nome };
         setProjects((prev) => prev.map((p) => (p.id === project.id ? updated : p)));
-        addToast(`Projeto "${project.name}" movido para "${newStage}".`, 'success');
+          addToast(`Projeto "${project.name}" movido para "${newStage.nome}".`, 'success');
       } catch (err) {
         handleApiError(err, 'Erro ao mover o projeto de etapa.');
       }
     };
 
     // Avisos/confirmações quando a mudança exigir atenção
-    if (['Cancelado', 'Faturado', 'Concluído'].includes(newStage)) {
+    if (['Cancelado', 'Faturado', 'Concluído'].includes(newStage.nome)) {
       askConfirmation({
-        title: `Confirmar mudança para "${newStage}"?`,
+        title: `Confirmar mudança para "${newStage.nome}"?`,
         description:
-          newStage === 'Cancelado'
+          newStage.nome === 'Cancelado'
             ? `Atenção: Mover "${project.name}" para Cancelado interrompe o acompanhamento ativo na fábrica.`
-            : `Ao marcar "${project.name}" como "${newStage}", verifique se os lançamentos financeiros e entregas no GitHub já foram revisados.`,
-        confirmLabel: `Sim, mover para ${newStage}`,
-        variant: newStage === 'Cancelado' ? 'danger' : 'primary',
+            : `Ao marcar "${project.name}" como "${newStage.nome}", verifique se os lançamentos financeiros e entregas no GitHub já foram revisados.`,
+        confirmLabel: `Sim, mover para ${newStage.nome}`,
+        variant: newStage.nome === 'Cancelado' ? 'danger' : 'primary',
         onConfirm: executeMove
       });
     } else {
@@ -1249,15 +1313,16 @@ export default function App() {
   const handleSaveProject = async (e) => {
     e.preventDefault();
     const d = projectModal.data;
-    if (!d.name.trim() || !d.companyId || !d.responsibleId) {
-      addToast('Preencha nome do projeto, cliente e responsável.', 'error');
+    if (!d.name.trim() || !d.companyId || !d.responsibleId || !d.stageId) {
+      addToast('Preencha nome do projeto, cliente, responsável e etapa.', 'error');
       return;
     }
     const payload = {
       name: d.name.trim(),
       companyId: d.companyId,
       responsibleId: d.responsibleId,
-      stage: d.stage,
+      stage: kanbanStageObjects.find((stage) => stage.id === d.stageId)?.nome || d.stage,
+      stageId: d.stageId,
       deadline: d.deadline || null,
       value: Number(d.value) || 0,
       description: d.description || ''
@@ -1315,29 +1380,41 @@ export default function App() {
             </div>
             <button
               type="button"
-              onClick={() => setStagesModalOpen(true)}
+              onClick={() => { setManagerPipeId(activePipeId || kanbanPipes[0]?.id || ''); setStagesModalOpen(true); }}
               className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#060A12] hover:bg-slate-800 border border-slate-700 text-xs font-bold text-cyan-300 transition-colors"
             >
-              <Filter className="w-3.5 h-3.5" /> Gerenciar Etapas ({kanbanStages.length})
+              <Filter className="w-3.5 h-3.5" /> Gerenciar Pipes e Colunas
             </button>
             <button
               onClick={() => openProjectModal('create')}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-xs font-bold text-white shadow-lg shadow-cyan-500/20"
+              disabled={activePipeStages.length === 0}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-bold text-white shadow-lg shadow-cyan-500/20"
             >
               <Plus className="w-4 h-4" /> Novo Projeto
             </button>
           </div>
         </div>
 
+        <div className="flex flex-wrap gap-2">
+          {kanbanPipes.map((pipe) => {
+            const pipeCount = projects.filter((project) => getProjectPipeId(project) === pipe.id).length;
+            return <button key={pipe.id} type="button" onClick={() => setActivePipeId(pipe.id)} className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold border transition-colors ${activePipeId === pipe.id ? 'bg-cyan-500/15 border-cyan-400/50 text-cyan-200' : 'bg-[#0B1221] border-slate-800 text-slate-400 hover:text-white hover:border-slate-600'}`}>
+              {pipe.nome}<span className="rounded-full bg-[#060A12] px-2 py-0.5 text-[10px] text-slate-400">{pipeCount}</span>
+            </button>;
+          })}
+          {kanbanPipes.length === 0 && <p className="text-xs text-slate-400">Nenhum pipe cadastrado. Use “Gerenciar Pipes e Colunas” para criar o primeiro.</p>}
+        </div>
+
         {/* Colunas horizontais com rolagem fluida */}
         <div className="kanban-scrollbar flex gap-4 overflow-x-auto pb-4 pt-1 select-none">
-          {kanbanStages.map((stage) => {
-            const stageProjects = filtered.filter((p) => p.stage === stage);
+          {activePipeStages.map((stageObject) => {
+            const stage = stageObject.nome;
+            const stageProjects = filtered.filter((p) => getProjectPipeId(p) === activePipeId && (p.stageId ? p.stageId === stageObject.id : p.stage === stage));
             const totalStageVal = stageProjects.reduce((acc, cur) => acc + (Number(cur.value) || 0), 0);
 
             return (
               <div
-                key={stage}
+                key={stageObject.id}
                 className="w-80 shrink-0 bg-[#0B1221] border border-slate-800/90 rounded-2xl flex flex-col max-h-[72vh]"
               >
                 {/* Topo da coluna */}
@@ -1359,7 +1436,7 @@ export default function App() {
                     </span>
                     <button
                       type="button"
-                      onClick={() => handleRemoveKanbanStage(stage)}
+                      onClick={() => handleRemoveKanbanStage(stageObject)}
                       title={`Remover etapa "${stage}"`}
                       className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
                     >
@@ -1428,13 +1505,13 @@ export default function App() {
                           <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-2">
                             <span className="text-[10px] uppercase text-slate-500 font-semibold">Mover etapa:</span>
                             <select
-                              value={proj.stage}
+                              value={proj.stageId || stageObject.id}
                               onChange={(e) => handleMoveProjectStage(proj, e.target.value)}
                               className="bg-[#0B1221] border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-400"
                             >
-                              {kanbanStages.map((st) => (
-                                <option key={st} value={st}>
-                                  {st}
+                              {activePipeStages.map((st) => (
+                                <option key={st.id} value={st.id}>
+                                  {st.nome}
                                 </option>
                               ))}
                             </select>
@@ -1447,6 +1524,12 @@ export default function App() {
               </div>
             );
           })}
+          {activePipeId && activePipeStages.length === 0 && (
+            <div className="w-full rounded-2xl border border-dashed border-slate-700 bg-[#0B1221] p-8 text-center">
+              <p className="text-sm font-semibold text-white">Este pipe ainda não tem colunas.</p>
+              <p className="text-xs text-slate-400 mt-1">Abra “Gerenciar Pipes e Colunas” para adicionar as etapas do fluxo.</p>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -3688,7 +3771,7 @@ setLoadingAction('saveRepo');
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#0B1221] border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl max-h-[88vh] flex flex-col">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
-              <h3 className="text-lg font-bold text-white">Gerenciar Etapas do Kanban</h3>
+              <h3 className="text-lg font-bold text-white">Gerenciar Pipes e Colunas</h3>
               <button
                 onClick={() => setStagesModalOpen(false)}
                 className="text-slate-400 hover:text-white"
@@ -3697,49 +3780,71 @@ setLoadingAction('saveRepo');
               </button>
             </div>
 
+            <form onSubmit={handleAddKanbanPipe} className="flex gap-2 mb-3">
+              <input
+                type="text"
+                value={newPipeNameInput}
+                onChange={(e) => setNewPipeNameInput(e.target.value)}
+                placeholder="Nome do novo pipe..."
+                className="flex-1 bg-[#070C17] border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-400"
+              />
+              <button type="submit" disabled={loadingAction === 'addPipe'} className="px-4 py-2 rounded-xl bg-slate-800 disabled:opacity-60 text-xs font-bold text-cyan-300 shrink-0">
+                {loadingAction === 'addPipe' ? 'Criando...' : '+ Novo pipe'}
+              </button>
+            </form>
+
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Pipe selecionado</label>
+            <select value={managerPipeId} onChange={(e) => setManagerPipeId(e.target.value)} className="w-full bg-[#070C17] border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white mb-4">
+              <option value="">Selecione um pipe...</option>
+              {kanbanPipes.map((pipe) => <option key={pipe.id} value={pipe.id}>{pipe.nome}</option>)}
+            </select>
+
             <form onSubmit={handleAddKanbanStage} className="flex gap-2 mb-4">
               <input
                 type="text"
                 value={newStageNameInput}
                 onChange={(e) => setNewStageNameInput(e.target.value)}
-                placeholder="Nome da nova etapa..."
+                placeholder="Nome da nova coluna..."
+                disabled={!managerPipeId}
                 className="flex-1 bg-[#070C17] border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-400"
               />
               <button
   type="submit"
-  disabled={loadingAction === 'addStage'}
+  disabled={loadingAction === 'addStage' || !managerPipeId}
   className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 disabled:opacity-60 text-xs font-bold text-white shrink-0 flex items-center gap-1.5"
 >
   {loadingAction === 'addStage' && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-  + Adicionar
+  + Coluna
 </button>
             </form>
 
             <div className="space-y-2 overflow-y-auto flex-1 pr-1">
-              {kanbanStages.map((st, idx) => {
-                const count = projects.filter((p) => p.stage === st).length;
+              {managerPipeStages.map((stage, idx) => {
+                const count = projects.filter((p) => p.stageId === stage.id || (!p.stageId && p.stage === stage.nome)).length;
                 return (
                   <div
-                    key={st}
+                    key={stage.id}
                     className="flex items-center justify-between p-3 rounded-xl bg-[#060A12] border border-slate-800 text-xs"
                   >
                     <div>
                       <span className="font-bold text-white">
-                        {idx + 1}. {st}
+                        {idx + 1}. {stage.nome}
                       </span>
                       <span className="ml-2 text-[11px] text-slate-400">({count} projeto(s))</span>
                     </div>
                     <button
                       type="button"
-                      onClick={() => handleRemoveKanbanStage(st)}
+                      onClick={() => handleRemoveKanbanStage(stage)}
                       className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-rose-400"
-                      title="Remover etapa"
+                      title="Remover coluna"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 );
               })}
+              {managerPipeId && managerPipeStages.length === 0 && <p className="text-xs text-slate-400 text-center py-6">Nenhuma coluna neste pipe. Adicione a primeira acima.</p>}
+              {!managerPipeId && kanbanPipes.length === 0 && <p className="text-xs text-slate-400 text-center py-6">Crie um pipe para começar a organizar o Kanban.</p>}
             </div>
 
             <div className="flex justify-end pt-4 mt-4 border-t border-slate-800">
@@ -4033,16 +4138,17 @@ setLoadingAction('saveRepo');
                     Etapa do Kanban
                   </label>
                   <select
-                    value={projectModal.data.stage}
+                    value={projectModal.data.stageId || ''}
                     onChange={(e) => {
+                      const stage = kanbanStageObjects.find((item) => item.id === e.target.value);
                       setProjectFormDirty(true);
-                      setProjectModal((prev) => ({ ...prev, data: { ...prev.data, stage: e.target.value } }));
+                      setProjectModal((prev) => ({ ...prev, data: { ...prev.data, stageId: stage?.id || '', stage: stage?.nome || '' } }));
                     }}
                     className="w-full bg-[#070C17] border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white"
                   >
-                    {kanbanStages.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
+                    {kanbanStageObjects.map((stage) => (
+                      <option key={stage.id} value={stage.id}>
+                        {kanbanPipes.find((pipe) => pipe.id === stage.pipeline_id)?.nome || 'Pipe'} · {stage.nome}
                       </option>
                     ))}
                   </select>
