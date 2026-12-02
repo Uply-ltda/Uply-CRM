@@ -304,15 +304,16 @@ export function mapCategoriasFromDb(catRows = [], subcatRows = []) {
 
   for (const cat of catRows) {
     if (!cat || cat.eliminado || cat.ativo === false) continue;
-    const subs = subcatRows
+    const subRows = subcatRows
       .filter((s) => s.categoria_id === cat.id && !s.eliminado && s.ativo !== false)
-      .map((s) => s.nome);
+      .map((s) => ({ id: s.id, name: s.nome }));
 
     const item = {
       id: cat.id,
       name: cat.nome,
       type: cat.tipo,
-      subcategories: subs,
+      subcategories: subRows.map((s) => s.name),
+      subcategoryItems: subRows,
     };
 
     if (cat.tipo === 'entrada') {

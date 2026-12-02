@@ -8,6 +8,10 @@ import {
   Building2,
   Users,
   DollarSign,
+  Wallet,
+  BarChart3,
+  TrendingUp,
+  TrendingDown,
   FolderGit2,
   Plus,
   Search,
@@ -370,6 +374,7 @@ export default function App() {
   // Navegação e controle de interface
   const [activeMenu, setActiveMenu] = useState('painel');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
   const [isLoadingView, setIsLoadingView] = useState(false);
   const [isBootstrapping, setIsBootstrapping] = useState(false);
   const [loadingAction, setLoadingAction] = useState(null);
@@ -390,7 +395,7 @@ export default function App() {
   const [finances, setFinances] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const [quickCompanyFromProject, setQuickCompanyFromProject] = useState(false);
-  const [accountModal, setAccountModal] = useState({ open: false, data: { name: '', bank: '', branch: '', number: '', openingBalance: 0 } });
+  const [accountModal, setAccountModal] = useState({ open: false, mode: 'create', data: { name: '', bank: '', branch: '', number: '', openingBalance: 0 } });
   const [repos, setRepos] = useState([]);
 
   // Sistema de notificações (Toasts discretos)
@@ -1913,6 +1918,7 @@ export default function App() {
             </div>
           </div>
         )}
+
       </div>
     );
   };
@@ -2758,6 +2764,62 @@ setLoadingAction('saveUser');
   const [financeModal, setFinanceModal] = useState({ open: false, mode: 'create', data: null });
   const [newCatInput, setNewCatInput] = useState('');
   const [newSubcatInputs, setNewSubcatInputs] = useState({});
+  const [financeEditor, setFinanceEditor] = useState({ open: false, kind: 'category', categoryGroup: 'entrada', categoryId: '', itemId: '', data: { name: '' } });
+
+  const openFinanceEditor = (kind, { categoryGroup = 'entrada', categoryId = '', item = null } = {}) => {
+    setFinanceEditor({ open: true, kind, categoryGroup, categoryId, itemId: item?.id || '', data: { name: item?.name || '' } });
+  };
+
+  const saveFinanceEditor = async (e) => {
+    e.preventDefault();
+    const name = financeEditor.data.name.trim();
+    if (!name) return addToast('Informe um nome para salvar.', 'error');
+    const body = financeEditor.kind === 'category'
+      ? { action: 'update_category', categoryId: financeEditor.itemId, name }
+      : { action: 'update_subcategory', categoryId: financeEditor.categoryId, subcategoryId: financeEditor.itemId, name };
+    setLoadingAction('saveFinanceEditor');
+    try {
+      const result = await apiFetch('/api/financeiro/categorias', { method: 'PATCH', body });
+      if (financeEditor.kind === 'category') {
+        setCategories((previous) => ({ ...previous, [financeEditor.categoryGroup]: previous[financeEditor.categoryGroup].map((cat) => cat.id === financeEditor.itemId ? { ...cat, name: result.category.nome } : cat) }));
+        setFinances((previous) => previous.map((item) => item.categoryId === financeEditor.itemId ? { ...item, category: name } : item));
+      } else {
+        const catId = financeEditor.categoryId;
+        const oldName = categories[financeEditor.categoryGroup].find((cat) => cat.id === catId)?.subcategoryItems?.find((sub) => sub.id === financeEditor.itemId)?.name;
+        setCategories((previous) => ({ ...previous, [financeEditor.categoryGroup]: previous[financeEditor.categoryGroup].map((cat) => cat.id !== catId ? cat : { ...cat, subcategories: cat.subcategories.map((sub) => sub === oldName ? name : sub), subcategoryItems: (cat.subcategoryItems || []).map((sub) => sub.id === financeEditor.itemId ? { ...sub, name } : sub) }) }));
+        setFinances((previous) => previous.map((item) => item.subcategoryId === financeEditor.itemId ? { ...item, subcategory: name } : item));
+      }
+      setFinanceEditor((previous) => ({ ...previous, open: false }));
+      addToast('Alteração salva.', 'success');
+    } catch (err) { handleApiError(err, 'Erro ao atualizar categoria.'); }
+    finally { setLoadingAction(null); }
+  };
+
+  const deleteFinanceTaxonomyItem = (kind, categoryGroup, category, item = null) => {
+    const isSubcategory = kind === 'subcategory';
+    const name = item?.name || category.name;
+    askConfirmation({
+      title: `Remover ${isSubcategory ? 'subcategoria' : 'categoria'}?`,
+      description: `Confirma a remoção de “${name}”? Itens vinculados a lançamentos não podem ser removidos.`,
+      confirmLabel: 'Remover',
+      onConfirm: async () => {
+        try {
+          await apiFetch('/api/financeiro/categorias', { method: 'DELETE', body: { kind: isSubcategory ? 'subcategory' : 'category', categoryId: category.id, subcategoryId: item?.id } });
+          if (isSubcategory) {
+            setCategories((previous) => ({ ...previous, [categoryGroup]: previous[categoryGroup].map((cat) => cat.id !== category.id ? cat : { ...cat, subcategories: cat.subcategories.filter((sub) => sub !== item.name), subcategoryItems: (cat.subcategoryItems || []).filter((sub) => sub.id !== item.id) }) }));
+          } else {
+            setCategories((previous) => ({ ...previous, [categoryGroup]: previous[categoryGroup].filter((cat) => cat.id !== category.id) }));
+          }
+          addToast('Item removido.', 'success');
+        } catch (err) { handleApiError(err, 'Não foi possível remover. Verifique se há lançamentos vinculados.'); }
+      }
+    });
+  };
+
+  const accountBalance = (account) => finances
+    .filter((item) => item.status === 'pago' && item.accountId === account.id)
+    .reduce((total, item) => total + (item.type === 'receber' ? Number(item.value) : -Number(item.value)), Number(account.openingBalance) || 0);
+  const totalCashBalance = accounts.reduce((total, account) => total + accountBalance(account), 0);
 
   const openFinanceModal = (type, item = null) => {
     const catList = type === 'receber' ? categories.entrada : categories.saida;
@@ -2905,6 +2967,29 @@ setLoadingAction('saveFinance');
 
   const renderFinanceiro = () => {
     const isEntryOrOutTab = ['receber', 'pagar', 'lancamentos'].includes(financeTab);
+    const openReceivables = finances.filter((item) => item.type === 'receber' && !['pago', 'cancelado'].includes(item.status)).reduce((sum, item) => sum + Number(item.value || 0), 0);
+    const openPayables = finances.filter((item) => item.type === 'pagar' && !['pago', 'cancelado'].includes(item.status)).reduce((sum, item) => sum + Number(item.value || 0), 0);
+    const overdueCount = finances.filter((item) => item.status === 'vencido').length;
+    const categoryStats = Object.values(finances.filter((item) => item.status !== 'cancelado').reduce((result, item) => {
+      const key = `${item.type}:${item.category || 'Sem categoria'}`;
+      result[key] ||= { name: item.category || 'Sem categoria', type: item.type, count: 0, value: 0 };
+      result[key].count += 1;
+      result[key].value += Number(item.value || 0);
+      return result;
+    }, {}));
+    const incomingCategoryStats = categoryStats.filter((item) => item.type === 'receber').sort((a, b) => b.value - a.value);
+    const outgoingCategoryStats = categoryStats.filter((item) => item.type === 'pagar').sort((a, b) => b.value - a.value);
+    const mostUsedCategories = [...categoryStats].sort((a, b) => b.count - a.count).slice(0, 6);
+    const now = new Date();
+    const monthlyCashFlow = Array.from({ length: 6 }, (_, index) => {
+      const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
+      const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+      const monthMoves = finances.filter((item) => item.status === 'pago' && item.accountId && String(item.paidAt || '').slice(0, 7) === monthKey);
+      return { label: date.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', ''), received: monthMoves.filter((item) => item.type === 'receber').reduce((sum, item) => sum + Number(item.value || 0), 0), paid: monthMoves.filter((item) => item.type === 'pagar').reduce((sum, item) => sum + Number(item.value || 0), 0) };
+    });
+    const maxCategoryValue = Math.max(1, ...incomingCategoryStats.slice(0, 6).map((item) => item.value), ...outgoingCategoryStats.slice(0, 6).map((item) => item.value));
+    const maxMonthlyValue = Math.max(1, ...monthlyCashFlow.flatMap((item) => [item.received, item.paid]));
+    const financePageTitle = ({ receber: 'Contas a receber', pagar: 'Contas a pagar', lancamentos: 'Lançamentos financeiros', caixa: 'Caixa real', contas: 'Contas correntes', cat_entrada: 'Categorias de entrada', cat_saida: 'Categorias de saída', relatorios: 'Relatórios financeiros' })[financeTab] || 'Financeiro';
 
     const filteredFinances = finances.filter((f) => {
       if (financeTab !== 'lancamentos' && f.type !== financeTab) return false;
@@ -2925,12 +3010,16 @@ setLoadingAction('saveFinance');
 
     return (
       <div className="space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#0B1221] border border-slate-800/80 rounded-2xl p-5">
-          <div>
-            <h1 className="text-xl font-bold text-white">Gestão Financeira</h1>
-            <p className="text-xs text-slate-400">
-              Contas a pagar, contas a receber, geração inteligente de parcelas e estrutura de categorias.
-            </p>
+        <div className="relative overflow-hidden flex flex-col lg:flex-row lg:items-center justify-between gap-5 bg-gradient-to-br from-[#101d33] via-[#0B1221] to-[#0B1221] border border-slate-800 rounded-3xl p-6 shadow-xl shadow-black/10">
+          <div className="absolute -right-10 -top-20 h-56 w-56 rounded-full bg-cyan-500/5 blur-3xl pointer-events-none" />
+          <div className="relative">
+            <div className="flex items-center gap-2 text-[10px] uppercase font-bold tracking-[0.18em] text-cyan-300"><DollarSign className="w-3.5 h-3.5" /> Financeiro</div>
+            <h1 className="text-2xl font-bold text-white mt-2">{financePageTitle}</h1>
+            <p className="text-sm text-slate-400 mt-1">Organize obrigações, recebimentos e saldo real em um só lugar.</p>
+          </div>
+          <div className="relative flex items-center gap-2 rounded-2xl border border-slate-700/80 bg-[#060A12]/70 px-4 py-3">
+            <div className="rounded-xl bg-cyan-500/10 p-2.5 text-cyan-300"><Wallet className="w-5 h-5" /></div>
+            <div><p className="text-[10px] uppercase tracking-wider text-slate-400">Caixa disponível</p><p className="text-lg font-bold font-mono text-emerald-300">{formatCurrencyBRL(totalCashBalance)}</p></div>
           </div>
           {financeTab === 'lancamentos' ? (
             <div className="flex gap-2">
@@ -2956,6 +3045,7 @@ setLoadingAction('saveFinance');
             { id: 'lancamentos', label: 'Lançamentos' },
             { id: 'caixa', label: 'Caixa Real' },
             { id: 'contas', label: 'Contas Correntes' },
+            { id: 'relatorios', label: 'Relatórios' },
             { id: 'cat_entrada', label: 'Categorias de Entrada' },
             { id: 'cat_saida', label: 'Categorias de Saída' }
           ].map((tab) => (
@@ -2971,6 +3061,15 @@ setLoadingAction('saveFinance');
               {tab.label}
             </button>
           ))}
+        </div>
+
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+          {[
+            { label: 'Saldo do caixa', value: formatCurrencyBRL(totalCashBalance), note: `${accounts.length} conta(s) corrente(s)`, icon: Wallet, color: 'text-cyan-300' },
+            { label: 'A receber', value: formatCurrencyBRL(openReceivables), note: 'Em aberto ou vencido', icon: TrendingUp, color: 'text-emerald-300' },
+            { label: 'A pagar', value: formatCurrencyBRL(openPayables), note: 'Em aberto ou vencido', icon: TrendingDown, color: 'text-rose-300' },
+            { label: 'Em atraso', value: String(overdueCount), note: 'Lançamento(s) vencido(s)', icon: BarChart3, color: 'text-amber-300' }
+          ].map((metric) => { const Icon = metric.icon; return <div key={metric.label} className="rounded-2xl border border-slate-800 bg-[#0B1221] px-4 py-4"><div className="flex items-center justify-between"><span className="text-xs text-slate-400">{metric.label}</span><Icon className={`w-4 h-4 ${metric.color}`} /></div><p className="mt-3 text-lg sm:text-xl font-bold text-white tracking-tight">{metric.value}</p><p className="mt-1 text-[11px] text-slate-500">{metric.note}</p></div>; })}
         </div>
 
         {isEntryOrOutTab ? (
@@ -3120,27 +3219,35 @@ setLoadingAction('saveFinance');
                 if (!d.name.trim()) return addToast('Informe o nome da conta corrente.', 'error');
                 setLoadingAction('saveAccount');
                 try {
-                  const result = await apiFetch('/api/financeiro/contas', { method: 'POST', body: d });
-                  setAccounts((prev) => [...prev, result.account]);
-                  setAccountModal({ open: false, data: { name: '', bank: '', branch: '', number: '', openingBalance: 0 } });
-                  addToast('Conta corrente cadastrada.', 'success');
+                  const editing = accountModal.mode === 'edit';
+                  const result = await apiFetch('/api/financeiro/contas', { method: editing ? 'PUT' : 'POST', body: editing ? { ...d, id: accountModal.data.id } : d });
+                  setAccounts((prev) => editing ? prev.map((account) => account.id === result.account.id ? result.account : account) : [...prev, result.account]);
+                  setAccountModal({ open: false, mode: 'create', data: { name: '', bank: '', branch: '', number: '', openingBalance: 0 } });
+                  addToast(editing ? 'Conta corrente atualizada.' : 'Conta corrente cadastrada.', 'success');
                 } catch (err) { handleApiError(err, 'Erro ao cadastrar conta corrente.'); }
                 finally { setLoadingAction(null); }
               }} className="grid grid-cols-1 sm:grid-cols-6 gap-3 bg-[#0B1221] border border-slate-800 rounded-2xl p-4">
+                <div className="sm:col-span-6 flex items-center justify-between">
+                  <p className="text-sm font-semibold text-white">{accountModal.mode === 'edit' ? 'Editar conta corrente' : 'Nova conta corrente'}</p>
+                  {accountModal.mode === 'edit' && <button type="button" onClick={() => setAccountModal({ open: false, mode: 'create', data: { name: '', bank: '', branch: '', number: '', openingBalance: 0 } })} className="text-xs text-slate-400 hover:text-white">Cancelar edição</button>}
+                </div>
                 <input aria-label="Nome da conta" required placeholder="Nome da conta *" value={accountModal.data.name} onChange={(e) => setAccountModal((p) => ({ ...p, data: { ...p.data, name: e.target.value } }))} className="bg-[#060A12] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white" />
                 <input aria-label="Banco" placeholder="Banco" value={accountModal.data.bank} onChange={(e) => setAccountModal((p) => ({ ...p, data: { ...p.data, bank: e.target.value } }))} className="bg-[#060A12] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white" />
                 <input aria-label="Agência" placeholder="Agência" value={accountModal.data.branch} onChange={(e) => setAccountModal((p) => ({ ...p, data: { ...p.data, branch: e.target.value } }))} className="bg-[#060A12] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white" />
                 <input aria-label="Número da conta" placeholder="Número da conta" value={accountModal.data.number} onChange={(e) => setAccountModal((p) => ({ ...p, data: { ...p.data, number: e.target.value } }))} className="bg-[#060A12] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white" />
                 <input aria-label="Saldo inicial" type="number" step="0.01" placeholder="Saldo inicial" value={accountModal.data.openingBalance} onChange={(e) => setAccountModal((p) => ({ ...p, data: { ...p.data, openingBalance: Number(e.target.value) || 0 } }))} className="bg-[#060A12] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white" />
-                <button disabled={loadingAction === 'saveAccount'} className="rounded-xl bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-60">Adicionar conta</button>
+                <button disabled={loadingAction === 'saveAccount'} className="rounded-xl bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-60">{accountModal.mode === 'edit' ? 'Salvar conta' : 'Adicionar conta'}</button>
               </form>
             )}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {accounts.map((account) => {
                 const movements = finances.filter((f) => f.status === 'pago' && f.accountId === account.id);
-                const balance = movements.reduce((total, f) => total + (f.type === 'receber' ? Number(f.value) : -Number(f.value)), Number(account.openingBalance) || 0);
+                const balance = accountBalance(account);
                 return <div key={account.id} className="bg-[#0B1221] border border-slate-800 rounded-2xl p-5">
-                  <p className="text-xs uppercase tracking-wider text-cyan-300 font-bold">{account.name}</p>
+                  <div className="flex items-start justify-between gap-3"><p className="text-xs uppercase tracking-wider text-cyan-300 font-bold">{account.name}</p><div className="flex gap-1">
+                    {canDo('financeiro', 'edit') && <button type="button" title="Editar conta" onClick={() => setAccountModal({ open: true, mode: 'edit', data: { ...account } })} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-cyan-300"><Edit2 className="w-3.5 h-3.5" /></button>}
+                    {canDo('financeiro', 'delete') && <button type="button" title="Excluir conta" onClick={() => askConfirmation({ title: 'Excluir conta corrente?', description: `Confirma excluir “${account.name}”? Contas com lançamentos vinculados não podem ser excluídas.`, confirmLabel: 'Excluir conta', onConfirm: async () => { try { await apiFetch(`/api/financeiro/contas?id=${encodeURIComponent(account.id)}`, { method: 'DELETE' }); setAccounts((previous) => previous.filter((item) => item.id !== account.id)); addToast('Conta removida.', 'success'); } catch (err) { handleApiError(err, 'Não foi possível remover a conta.'); } } })} className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/10 hover:text-rose-300"><Trash2 className="w-3.5 h-3.5" /></button>}
+                  </div></div>
                   <p className="text-sm text-slate-400 mt-1">{[account.bank, account.branch && `Ag. ${account.branch}`, account.number && `Conta ${account.number}`].filter(Boolean).join(' • ') || 'Conta corrente'}</p>
                   <p className="text-2xl font-bold font-mono text-emerald-300 mt-4">{formatCurrencyBRL(balance)}</p>
                   <p className="text-[11px] text-slate-500 mt-1">Saldo inicial {formatCurrencyBRL(account.openingBalance)} · {movements.length} baixa(s)</p>
@@ -3153,6 +3260,27 @@ setLoadingAction('saveFinance');
                 {finances.filter((f) => f.status === 'pago' && f.accountId).sort((a, b) => String(b.paidAt || '').localeCompare(String(a.paidAt || ''))).map((f) => <tr key={f.id}><td className="p-3">{formatDateBR(f.paidAt)}</td><td className="p-3">{accounts.find((a) => a.id === f.accountId)?.name || 'Conta'}</td><td className="p-3">{f.description}</td><td className="p-3">{f.category}{f.subcategory ? ` / ${f.subcategory}` : ''}</td><td className={`p-3 text-right font-mono ${f.type === 'receber' ? 'text-emerald-300' : 'text-rose-300'}`}>{f.type === 'receber' ? '+' : '−'}{formatCurrencyBRL(f.value)}</td></tr>)}
               </tbody></table>
             </div>}
+          </div>
+        ) : financeTab === 'relatorios' ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              <section className="rounded-2xl border border-slate-800 bg-[#0B1221] p-5">
+                <div className="flex items-start justify-between"><div><h2 className="text-sm font-bold text-white">Categorias mais utilizadas</h2><p className="text-xs text-slate-400 mt-1">Lançamentos ativos por categoria</p></div><BarChart3 className="w-4 h-4 text-cyan-300" /></div>
+                <div className="mt-5 space-y-4">
+                  {mostUsedCategories.length ? mostUsedCategories.map((item) => { const max = Math.max(1, ...mostUsedCategories.map((entry) => entry.count)); return <div key={`${item.type}:${item.name}`}><div className="flex justify-between gap-3 text-xs"><span className="text-slate-200 truncate">{item.name} <span className="text-slate-500">· {item.type === 'receber' ? 'Entrada' : 'Saída'}</span></span><span className="text-slate-400 whitespace-nowrap">{item.count} uso(s)</span></div><div className="mt-1.5 h-2 rounded-full bg-[#060A12] overflow-hidden"><div className={`h-full rounded-full ${item.type === 'receber' ? 'bg-emerald-400' : 'bg-rose-400'}`} style={{ width: `${Math.max(4, item.count / max * 100)}%` }} /></div><p className="mt-1 text-[10px] text-slate-500">{formatCurrencyBRL(item.value)} em lançamentos</p></div>; }) : <p className="text-xs text-slate-500 py-8 text-center">Ainda não há lançamentos categorizados.</p>}
+                </div>
+              </section>
+              <section className="rounded-2xl border border-slate-800 bg-[#0B1221] p-5">
+                <div className="flex items-start justify-between"><div><h2 className="text-sm font-bold text-white">Fluxo de caixa por mês</h2><p className="text-xs text-slate-400 mt-1">Baixas realizadas e vinculadas a uma conta</p></div><TrendingUp className="w-4 h-4 text-emerald-300" /></div>
+                <div className="mt-5 h-48 flex items-end justify-around gap-2 border-b border-slate-800 pb-2">
+                  {monthlyCashFlow.map((month) => <div key={month.label + monthlyCashFlow.indexOf(month)} className="flex flex-1 h-full flex-col justify-end items-center gap-2"><div className="flex h-[85%] w-full items-end justify-center gap-1"><div title={`Entradas ${formatCurrencyBRL(month.received)}`} className="w-3 sm:w-5 max-w-[40%] rounded-t-md bg-emerald-400/80" style={{ height: `${Math.max(month.received ? 6 : 0, month.received / maxMonthlyValue * 100)}%` }} /><div title={`Saídas ${formatCurrencyBRL(month.paid)}`} className="w-3 sm:w-5 max-w-[40%] rounded-t-md bg-rose-400/80" style={{ height: `${Math.max(month.paid ? 6 : 0, month.paid / maxMonthlyValue * 100)}%` }} /></div><span className="text-[10px] capitalize text-slate-500">{month.label}</span></div>)}
+                </div>
+                <div className="mt-3 flex gap-4 text-[11px]"><span className="flex items-center gap-1.5 text-slate-400"><i className="w-2 h-2 rounded-full bg-emerald-400" />Entradas</span><span className="flex items-center gap-1.5 text-slate-400"><i className="w-2 h-2 rounded-full bg-rose-400" />Saídas</span></div>
+              </section>
+            </div>
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              {[{ title: 'Maiores categorias de entrada', items: incomingCategoryStats, color: 'bg-emerald-400', tone: 'text-emerald-300' }, { title: 'Maiores categorias de saída', items: outgoingCategoryStats, color: 'bg-rose-400', tone: 'text-rose-300' }].map((chart) => <section key={chart.title} className="rounded-2xl border border-slate-800 bg-[#0B1221] p-5"><h2 className="text-sm font-bold text-white">{chart.title}</h2><p className="text-xs text-slate-400 mt-1">Ranking por valor lançado</p><div className="mt-5 space-y-3">{chart.items.slice(0, 6).length ? chart.items.slice(0, 6).map((item) => <div key={item.name}><div className="flex justify-between gap-3 text-xs mb-1.5"><span className="text-slate-300 truncate">{item.name}</span><span className={`${chart.tone} font-mono whitespace-nowrap`}>{formatCurrencyBRL(item.value)}</span></div><div className="h-2 rounded-full bg-[#060A12] overflow-hidden"><div className={`h-full rounded-full ${chart.color}`} style={{ width: `${Math.max(3, item.value / maxCategoryValue * 100)}%` }} /></div></div>) : <p className="text-xs text-slate-500 py-5">Nenhum dado disponível.</p>}</div></section>)}
+            </div>
           </div>
         ) : (
           /* Gestão de Categorias e Subcategorias de Entrada ou Saída */
@@ -3191,7 +3319,8 @@ setLoadingAction('saveFinance');
       const createdCat = res?.category || {
         id: 'cat_' + Date.now(),
         name: catName,
-        subcategories: ['Geral']
+        subcategories: ['Geral'],
+        subcategoryItems: []
       };
       setCategories((prev) => ({
         ...prev,
@@ -3216,14 +3345,24 @@ setLoadingAction('saveFinance');
               {categories[catGroupKey].map((cat) => (
                 <div key={cat.id} className="bg-[#060A12] border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
                   <div>
-                    <h3 className="text-sm font-bold text-cyan-300">{cat.name}</h3>
+                    <div className="flex items-center justify-between gap-3">
+                      <h3 className="text-sm font-bold text-cyan-300">{cat.name}</h3>
+                      <div className="flex gap-1">
+                        {canDo('financeiro', 'edit') && <button type="button" title="Editar categoria" onClick={() => openFinanceEditor('category', { categoryGroup: catGroupKey, item: { id: cat.id, name: cat.name } })} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-cyan-300"><Edit2 className="w-3.5 h-3.5" /></button>}
+                        {canDo('financeiro', 'delete') && <button type="button" title="Excluir categoria" onClick={() => deleteFinanceTaxonomyItem('category', catGroupKey, cat)} className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/10 hover:text-rose-300"><Trash2 className="w-3.5 h-3.5" /></button>}
+                      </div>
+                    </div>
                     <ul className="mt-3 space-y-1.5">
-                      {cat.subcategories.map((sub, i) => (
+                      {(cat.subcategoryItems || []).map((sub) => (
                         <li
-                          key={i}
+                          key={sub.id}
                           className="text-xs text-slate-300 flex items-center justify-between bg-[#0B1221] px-2.5 py-1.5 rounded-lg"
                         >
-                          <span>{sub}</span>
+                          <span>{sub.name}</span>
+                          <div className="flex gap-1">
+                            {canDo('financeiro', 'edit') && <button type="button" title="Editar subcategoria" onClick={() => openFinanceEditor('subcategory', { categoryGroup: catGroupKey, categoryId: cat.id, item: sub })} className="rounded p-1 text-slate-500 hover:text-cyan-300"><Edit2 className="w-3 h-3" /></button>}
+                            {canDo('financeiro', 'delete') && <button type="button" title="Excluir subcategoria" onClick={() => deleteFinanceTaxonomyItem('subcategory', catGroupKey, cat, sub)} className="rounded p-1 text-slate-500 hover:text-rose-300"><Trash2 className="w-3 h-3" /></button>}
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -3246,7 +3385,7 @@ setLoadingAction('saveFinance');
     if (!val) return;
     setLoadingAction(`addSub_${cat.id}`);
     try {
-      await apiFetch('/api/financeiro/categorias', {
+      const res = await apiFetch('/api/financeiro/categorias', {
         method: 'POST',
         body: {
           action: 'create_subcategory',
@@ -3257,7 +3396,7 @@ setLoadingAction('saveFinance');
       setCategories((prev) => ({
         ...prev,
         [catGroupKey]: prev[catGroupKey].map((c) =>
-          c.id === cat.id ? { ...c, subcategories: [...c.subcategories, val] } : c
+          c.id === cat.id ? { ...c, subcategories: [...c.subcategories, val], subcategoryItems: [...(c.subcategoryItems || []), { id: res.subcategory.id, name: res.subcategory.nome }] } : c
         )
       }));
       setNewSubcatInputs((prev) => ({ ...prev, [cat.id]: '' }));
@@ -3278,6 +3417,17 @@ setLoadingAction('saveFinance');
             </div>
           </div>
         )}
+        {financeEditor.open && <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setFinanceEditor((previous) => ({ ...previous, open: false })); }}>
+          <form onSubmit={saveFinanceEditor} className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#0B1221] p-5 shadow-2xl">
+            <h2 className="text-base font-bold text-white">Editar {financeEditor.kind === 'category' ? 'categoria' : 'subcategoria'}</h2>
+            <p className="mt-1 text-xs text-slate-400">O nome atualizado também será refletido nos lançamentos vinculados.</p>
+            <input autoFocus value={financeEditor.data.name} onChange={(event) => setFinanceEditor((previous) => ({ ...previous, data: { ...previous.data, name: event.target.value } }))} className="mt-4 w-full rounded-xl border border-slate-700 bg-[#060A12] px-3 py-2.5 text-sm text-white outline-none focus:border-cyan-500" placeholder="Nome" />
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setFinanceEditor((previous) => ({ ...previous, open: false }))} className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800">Cancelar</button>
+              <button type="submit" disabled={loadingAction === 'saveFinanceEditor'} className="rounded-xl bg-cyan-500 px-4 py-2 text-xs font-bold text-slate-950 disabled:opacity-60">{loadingAction === 'saveFinanceEditor' ? 'Salvando…' : 'Salvar'}</button>
+            </div>
+          </form>
+        </div>}
       </div>
     );
   };
@@ -3609,18 +3759,21 @@ setLoadingAction('saveRepo');
   }
 
   return (
-    <div className="min-h-screen bg-[#060A12] text-slate-100 flex flex-col lg:flex-row font-sans selection:bg-cyan-500 selection:text-slate-950">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-[#060A12] text-slate-100 flex flex-col lg:flex-row font-sans selection:bg-cyan-500 selection:text-slate-950">
       {/* MENU LATERAL DESKTOP */}
-      <aside className="hidden lg:flex w-64 shrink-0 bg-[#080E1A] border-r border-slate-800/80 flex-col justify-between p-4">
-        <div>
-          <div className="px-2 py-2">
-            <UplyBrandLogo />
+      <aside className={`hidden lg:flex lg:h-screen lg:sticky lg:top-0 overflow-hidden ${desktopSidebarCollapsed ? 'w-[76px]' : 'w-64'} shrink-0 bg-[#080E1A] border-r border-slate-800/80 flex-col justify-between p-3 transition-[width] duration-200`}>
+        <div className="min-h-0 flex-1 flex flex-col">
+          <div className={`flex items-center ${desktopSidebarCollapsed ? 'justify-center' : 'justify-between'} px-1 py-2`}>
+            {!desktopSidebarCollapsed && <UplyBrandLogo />}
+            <button type="button" title={desktopSidebarCollapsed ? 'Expandir menu' : 'Recolher menu'} onClick={() => setDesktopSidebarCollapsed((value) => !value)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800/70 hover:text-cyan-300 transition-colors">
+              {desktopSidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+            </button>
           </div>
 
-          <div className="mt-8 space-y-1">
-            <p className="px-3 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
+          <div className="mt-8 min-h-0 flex-1 overflow-y-auto space-y-1 pr-1">
+            {!desktopSidebarCollapsed && <p className="px-3 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
               Módulos do Sistema
-            </p>
+            </p>}
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = activeMenu === item.id;
@@ -3629,7 +3782,8 @@ setLoadingAction('saveRepo');
                 <button
                   key={item.id}
                   onClick={() => handleNavigate(item.id)}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all ${
+                  title={desktopSidebarCollapsed ? item.label : undefined}
+                  className={`w-full flex items-center ${desktopSidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'} py-2.5 rounded-xl text-xs font-semibold transition-all ${
                     isActive
                       ? 'bg-gradient-to-r from-cyan-500/20 to-blue-600/10 text-cyan-300 border border-cyan-500/30 shadow-sm'
                       : hasAccess
@@ -3637,11 +3791,11 @@ setLoadingAction('saveRepo');
                       : 'text-slate-600 cursor-not-allowed'
                   }`}
                 >
-                  <span className="flex items-center gap-3">
+                  <span className={`flex items-center ${desktopSidebarCollapsed ? '' : 'gap-3'}`}>
                     <Icon className={`w-4 h-4 ${isActive ? 'text-cyan-400' : ''}`} />
-                    {item.label}
+                    {!desktopSidebarCollapsed && item.label}
                   </span>
-                  {isActive && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
+                  {isActive && !desktopSidebarCollapsed && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
                 </button>
               );
             })}
@@ -3649,25 +3803,30 @@ setLoadingAction('saveRepo');
         </div>
 
         {/* Card do Usuário Autenticado & Logout */}
-        <div className="p-3 rounded-2xl bg-[#060A12] border border-slate-800 space-y-2">
+        <div className={`${desktopSidebarCollapsed ? 'p-2 items-center' : 'p-3'} shrink-0 rounded-2xl bg-[#060A12] border border-slate-800 space-y-2 flex flex-col`}>
           <div className="flex items-center justify-between">
-            <span className="text-[10px] uppercase font-bold text-cyan-400">Sessão Ativa</span>
+            {!desktopSidebarCollapsed && <span className="text-[10px] uppercase font-bold text-cyan-400">Sessão Ativa</span>}
             <Shield className="w-3.5 h-3.5 text-emerald-400" />
           </div>
-          <div className="bg-[#0B1221] border border-slate-700/80 rounded-xl p-2.5">
+          {!desktopSidebarCollapsed && <div className="bg-[#0B1221] border border-slate-700/80 rounded-xl p-2.5">
             <p className="text-xs font-bold text-white truncate">{currentUser?.name || 'Usuário Autenticado'}</p>
             <div className="flex items-center justify-between mt-1 text-[11px] text-slate-400">
               <span className="truncate">{currentUser?.role || 'Colaborador'}</span>
               <span className="text-[10px] font-mono text-cyan-400">@{currentUser?.username || ''}</span>
             </div>
-          </div>
+          </div>}
+          <button type="button" title={desktopSidebarCollapsed ? `Caixa Real: ${formatCurrencyBRL(totalCashBalance)}` : undefined} onClick={() => { setActiveMenu('financeiro'); setFinanceTab('caixa'); }} className={`w-full rounded-xl border border-emerald-500/20 bg-emerald-500/5 text-emerald-300 hover:bg-emerald-500/10 transition-colors ${desktopSidebarCollapsed ? 'p-2 flex justify-center' : 'px-2.5 py-2 flex items-center justify-between'}`}>
+            <span className={`flex items-center ${desktopSidebarCollapsed ? '' : 'gap-2'} text-[11px] font-semibold`}><Wallet className="w-4 h-4" />{!desktopSidebarCollapsed && 'Caixa Real'}</span>
+            {!desktopSidebarCollapsed && <span className="text-[11px] font-mono font-bold">{formatCurrencyBRL(totalCashBalance)}</span>}
+          </button>
           <button
   type="button"
   disabled={loadingAction === 'logout'}
   onClick={handleLogout}
-  className="w-full mt-1 py-1.5 rounded-lg bg-slate-800/80 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 disabled:opacity-60 text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+  title={desktopSidebarCollapsed ? 'Sair do Sistema' : undefined}
+  className={`w-full mt-1 py-1.5 rounded-lg bg-slate-800/80 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 disabled:opacity-60 text-[11px] font-semibold flex items-center justify-center ${desktopSidebarCollapsed ? '' : 'gap-1.5'} transition-colors`}
 >
-  {loadingAction === 'logout' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <LogOut className="w-3.5 h-3.5" />} Sair do Sistema
+  {loadingAction === 'logout' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <LogOut className="w-3.5 h-3.5" />} {!desktopSidebarCollapsed && 'Sair do Sistema'}
 </button>
         </div>
       </aside>
@@ -3728,6 +3887,10 @@ setLoadingAction('saveRepo');
                     <span className="text-[10px] font-mono text-cyan-400">@{currentUser?.username || ''}</span>
                   </div>
                 </div>
+                <button type="button" onClick={() => { setActiveMenu('financeiro'); setFinanceTab('caixa'); setMobileMenuOpen(false); }} className="w-full rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-2 flex items-center justify-between text-emerald-300">
+                  <span className="flex items-center gap-2 text-[11px] font-semibold"><Wallet className="w-4 h-4" />Caixa Real</span>
+                  <span className="text-[11px] font-mono font-bold">{formatCurrencyBRL(totalCashBalance)}</span>
+                </button>
                 <button
   type="button"
   disabled={loadingAction === 'logout'}
@@ -3744,7 +3907,7 @@ setLoadingAction('saveRepo');
       )}
 
       {/* ÁREA DE CONTEÚDO PRINCIPAL */}
-      <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+      <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 overflow-y-auto lg:h-screen">
         {isLoadingView ? (
           <div className="h-96 flex flex-col items-center justify-center gap-3">
             <RefreshCw className="w-7 h-7 text-cyan-400 animate-spin" />
