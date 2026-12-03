@@ -84,6 +84,13 @@ async function handleUpdateCompany(request, context, { session, db }) {
     cleanedResponsibles[0] ||
     (body?.responsibleName || body?.nome_responsavel_principal || '').trim();
 
+  if (!primaryResp || (!(body?.phone || body?.telefone || '').trim() && !email)) {
+    return NextResponse.json(
+      { error: 'Informe o responsável principal com WhatsApp ou e-mail.' },
+      { status: 400 }
+    );
+  }
+
   if (primaryResp && cleanedResponsibles.length === 0) {
     cleanedResponsibles.push(primaryResp);
   }

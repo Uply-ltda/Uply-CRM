@@ -12,7 +12,7 @@ export const GET = withAuthAndPermission(
     const { data, error } = await db
       .from('projetos')
       .select(
-        'id, nome, empresa_id, responsavel_id, etapa_id, etapa_nome, prazo_estimado, valor, descricao_escopo, eliminado'
+        'id, nome, empresa_id, responsavel_id, etapa_id, etapa_nome, prazo_estimado, valor, descricao_escopo, itens_negocio, campos_personalizados, eliminado'
       )
       .eq('eliminado', false)
       .order('criado_em', { ascending: false });
@@ -77,6 +77,8 @@ export const POST = withAuthAndPermission(
       prazo_estimado: deadline || null,
       valor: value,
       descricao_escopo: description || null,
+      itens_negocio: Array.isArray(body?.lineItems) ? body.lineItems : [],
+      campos_personalizados: Array.isArray(body?.customFields) ? body.customFields : [],
       eliminado: false,
     };
 
@@ -84,7 +86,7 @@ export const POST = withAuthAndPermission(
       .from('projetos')
       .insert(insertPayload)
       .select(
-        'id, nome, empresa_id, responsavel_id, etapa_id, etapa_nome, prazo_estimado, valor, descricao_escopo, eliminado'
+        'id, nome, empresa_id, responsavel_id, etapa_id, etapa_nome, prazo_estimado, valor, descricao_escopo, itens_negocio, campos_personalizados, eliminado'
       )
       .single();
 

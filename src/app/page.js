@@ -1119,6 +1119,7 @@ export default function App() {
   const [kanbanSearch, setKanbanSearch] = useState('');
   const [projectModal, setProjectModal] = useState({ open: false, mode: 'create', data: null });
   const [projectFormDirty, setProjectFormDirty] = useState(false);
+  const [draggingProjectId, setDraggingProjectId] = useState(null);
   const [stagesModalOpen, setStagesModalOpen] = useState(false);
   const [newStageNameInput, setNewStageNameInput] = useState('');
   const [newPipeNameInput, setNewPipeNameInput] = useState('');
@@ -1256,11 +1257,21 @@ export default function App() {
       return;
     }
     setProjectFormDirty(false);
+    const linkedCompany = project ? companies.find((company) => company.id === project.companyId) : null;
     setProjectModal({
       open: true,
       mode,
       data: project
-        ? { ...project, stageId: project.stageId || kanbanStageObjects.find((stage) => stage.nome === project.stage)?.id || '' }
+        ? {
+            ...project,
+            lineItems: Array.isArray(project.lineItems) ? project.lineItems : [],
+            customFields: Array.isArray(project.customFields) ? project.customFields : [],
+            onboardingSlug: linkedCompany?.slug || '',
+            onboardingPixKey: linkedCompany?.pixKey || '',
+            onboardingExpenseCategory: linkedCompany?.defaultExpenseCategory || '',
+            onboardingPassword: '',
+            stageId: project.stageId || kanbanStageObjects.find((stage) => stage.nome === project.stage)?.id || ''
+          }
         : {
             id: '',
             name: '',
@@ -1270,7 +1281,9 @@ export default function App() {
             value: 0,
             stageId: activePipeStages[0]?.id || '',
             stage: activePipeStages[0]?.nome || kanbanStages[0] || 'Projeção',
-            description: ''
+            description: '',
+            lineItems: [],
+            customFields: []
           }
     });
   };
@@ -1330,10 +1343,36 @@ export default function App() {
       stageId: d.stageId,
       deadline: d.deadline || null,
       value: Number(d.value) || 0,
-      description: d.description || ''
+      description: d.description || '',
+      lineItems: Array.isArray(d.lineItems) ? d.lineItems : [],
+      customFields: Array.isArray(d.customFields) ? d.customFields : []
     };
     setLoadingAction('saveProject');
     try {
+      const selectedStageName = payload.stage.toLowerCase();
+      const isOnboardingStage = selectedStageName.includes('fech') || selectedStageName.includes('onboard') || selectedStageName.includes('fatur') || selectedStageName.includes('conclu');
+      if (projectModal.mode === 'edit' && isOnboardingStage) {
+        const linkedCompany = companies.find((company) => company.id === d.companyId);
+        if (linkedCompany) {
+          await apiFetch(`/api/empresas/${linkedCompany.id}`, {
+            method: 'PUT',
+            body: {
+              ...linkedCompany,
+              slug: d.onboardingSlug || linkedCompany.slug,
+              pixKey: d.onboardingPixKey || '',
+              defaultExpenseCategory: d.onboardingExpenseCategory || '',
+              initialPassword: d.onboardingPassword || ''
+            }
+          });
+          setCompanies((previous) => previous.map((company) => company.id === linkedCompany.id ? {
+            ...company,
+            slug: d.onboardingSlug || linkedCompany.slug,
+            pixKey: d.onboardingPixKey || '',
+            defaultExpenseCategory: d.onboardingExpenseCategory || linkedCompany.defaultExpenseCategory,
+            hasSavedPassword: Boolean(d.onboardingPassword) || linkedCompany.hasSavedPassword
+          } : company));
+        }
+      }
       if (projectModal.mode === 'create') {
         const data = await apiFetch('/api/projetos', { method: 'POST', body: payload });
         setProjects((prev) => [data.project, ...prev]);
@@ -1420,7 +1459,19 @@ export default function App() {
             return (
               <div
                 key={stageObject.id}
-                className="w-80 shrink-0 bg-[#0B1221] border border-slate-800/90 rounded-2xl flex flex-col max-h-[72vh]"
+                onDragOver={(event) => {
+                  if (!draggingProjectId) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const projectId = event.dataTransfer.getData('text/plain') || draggingProjectId;
+                  const project = projects.find((item) => item.id === projectId);
+                  if (project) handleMoveProjectStage(project, stageObject.id);
+                }}
+                className={`w-80 shrink-0 bg-[#0B1221] border rounded-2xl flex flex-col max-h-[72vh] transition-colors ${draggingProjectId ? 'border-cyan-500/40' : 'border-slate-800/90'}`}
               >
                 {/* Topo da coluna */}
                 <div className="p-3.5 border-b border-slate-800/80 flex items-center justify-between">
@@ -1465,14 +1516,22 @@ export default function App() {
                       return (
                         <div
                           key={proj.id}
-                          className="bg-[#060A12] border border-slate-800 hover:border-cyan-500/50 rounded-xl p-3.5 shadow-md transition-all group"
+                          draggable={canDo('kanban', 'edit')}
+                          onDragStart={(event) => {
+                            setDraggingProjectId(proj.id);
+                            event.dataTransfer.effectAllowed = 'move';
+                            event.dataTransfer.setData('text/plain', proj.id);
+                          }}
+                          onDragEnd={() => window.setTimeout(() => setDraggingProjectId(null), 100)}
+                          onClick={() => { if (!draggingProjectId) openProjectModal('edit', proj); }}
+                          className={`bg-[#060A12] border border-slate-800 hover:border-cyan-500/50 rounded-xl p-3.5 shadow-md transition-all group ${canDo('kanban', 'edit') ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${draggingProjectId === proj.id ? 'opacity-40' : ''}`}
                         >
                           <div className="flex items-start justify-between gap-2">
                             <span className="text-[11px] font-semibold text-cyan-400 truncate">
                               {getCompanyName(proj.companyId)}
                             </span>
                             <button
-                              onClick={() => openProjectModal('edit', proj)}
+                              onClick={(event) => { event.stopPropagation(); openProjectModal('edit', proj); }}
                               className="text-slate-400 hover:text-white p-1 rounded"
                               title="Detalhes / Editar"
                             >
@@ -1481,7 +1540,7 @@ export default function App() {
                           </div>
 
                           <h4
-                            onClick={() => openProjectModal('edit', proj)}
+                            onClick={() => { if (!draggingProjectId) openProjectModal('edit', proj); }}
                             className="text-sm font-bold text-white mt-1 cursor-pointer hover:text-cyan-300 transition-colors"
                           >
                             {proj.name}
@@ -2245,7 +2304,7 @@ export default function App() {
             phone: '',
             slug: '',
             pixKey: '',
-            defaultExpenseCategory: categories.saida[0]?.name || 'Infraestrutura Cloud',
+            defaultExpenseCategory: '',
             registrationType: 'Cliente',
             acquiredByType: 'user',
             acquiredByUserId: users[0]?.id || '',
@@ -2287,16 +2346,43 @@ export default function App() {
     }
   };
 
+  const handleDocumentLookup = async (rawDocument) => {
+    const digits = String(rawDocument || '').replace(/\D/g, '');
+    setCompanyModal((prev) => ({ ...prev, data: { ...prev.data, document: formatCNPJ(rawDocument) } }));
+    if (companyModal.data.personType !== 'CNPJ' || digits.length !== 14) return;
+    setCepStatusMessage('Consultando dados públicos do CNPJ...');
+    try {
+      const response = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${digits}`);
+      if (!response.ok) throw new Error('Consulta indisponível');
+      const data = await response.json();
+      setCompanyModal((prev) => ({
+        ...prev,
+        data: {
+          ...prev.data,
+          name: prev.data.name || data.razao_social || '',
+          tradeName: data.nome_fantasia || prev.data.tradeName,
+          cep: data.cep ? formatCEP(data.cep) : prev.data.cep,
+          street: [data.logradouro, data.numero, data.complemento].filter(Boolean).join(', ') || prev.data.street,
+          city: data.municipio || prev.data.city,
+          state: data.uf || prev.data.state,
+          phone: prev.data.phone || formatPhone(data.ddd_telefone_1 || '')
+        }
+      }));
+      setCepStatusMessage('Dados públicos do CNPJ preenchidos. Revise antes de salvar.');
+    } catch {
+      setCepStatusMessage('Consulta automática indisponível. Você pode preencher os dados manualmente.');
+    }
+  };
+
   const handleSaveCompany = async (e) => {
     e.preventDefault();
     const d = companyModal.data;
-    if (!d.name.trim()) {
-      addToast('Informe pelo menos o nome do cliente.', 'error');
-      return;
-    }
-
     const cleanedResponsibles = (d.responsibles || []).map((r) => r.trim()).filter(Boolean);
     const primaryResponsible = cleanedResponsibles[0] || d.responsibleName || '';
+    if (!d.name.trim() || !primaryResponsible || (!d.phone?.trim() && !d.email?.trim())) {
+      addToast('Informe o nome da empresa e o responsável principal com WhatsApp ou e-mail.', 'error');
+      return;
+    }
 
     const payload = {
       ...d,
@@ -4207,7 +4293,7 @@ setLoadingAction('saveRepo');
           <div className="bg-[#0B1221] border border-slate-700 rounded-2xl max-w-xl w-full p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
               <h3 className="text-lg font-bold text-white">
-                {projectModal.mode === 'create' ? 'Novo Projeto no Kanban' : 'Detalhes e Edição do Projeto'}
+                {projectModal.mode === 'create' ? 'Nova oportunidade' : 'Detalhes da oportunidade'}
               </h3>
               <button
                 onClick={() => {
@@ -4341,6 +4427,77 @@ setLoadingAction('saveRepo');
                   }}
                 />
               </div>
+
+              {(
+                <div className="min-w-0 rounded-xl border border-slate-800 bg-[#060A12] p-4 space-y-3">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wide text-emerald-300">Empresa e contato principal</h4>
+                    <p className="mt-1 text-sm text-white">{companies.find((company) => company.id === projectModal.data.companyId)?.name || 'Empresa não encontrada'}</p>
+                    {(() => {
+                      const company = companies.find((item) => item.id === projectModal.data.companyId);
+                      return <p className="text-xs text-slate-400">{company?.responsibleName || 'Sem contato'} · {company?.phone || company?.email || 'Sem WhatsApp ou e-mail'}</p>;
+                    })()}
+                  </div>
+                  <div className="border-t border-slate-800 pt-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wide text-emerald-300">Produtos / serviços</h4>
+                      <button type="button" onClick={() => { setProjectFormDirty(true); setProjectModal((prev) => ({ ...prev, data: { ...prev.data, lineItems: [...(prev.data.lineItems || []), { type: 'Sistema', description: '', value: 0 }] } })); }} className="text-xs font-semibold text-cyan-300">+ Adicionar item</button>
+                    </div>
+                    {(projectModal.data.lineItems || []).map((item, index) => (
+                      <div key={item.id || index} className="mt-2 grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,0.8fr)_auto]">
+                        <input value={item.type || ''} onChange={(e) => { setProjectFormDirty(true); setProjectModal((prev) => { const items = [...(prev.data.lineItems || [])]; items[index] = { ...items[index], type: e.target.value }; return { ...prev, data: { ...prev.data, lineItems: items } }; }); }} placeholder="Tipo" className="w-full min-w-0 bg-[#070C17] border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white" />
+                        <input value={item.description || ''} onChange={(e) => { setProjectFormDirty(true); setProjectModal((prev) => { const items = [...(prev.data.lineItems || [])]; items[index] = { ...items[index], description: e.target.value }; return { ...prev, data: { ...prev.data, lineItems: items } }; }); }} placeholder="Especificação" className="w-full min-w-0 bg-[#070C17] border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white" />
+                        <input type="number" min="0" step="0.01" value={item.value ?? 0} onChange={(e) => { setProjectFormDirty(true); setProjectModal((prev) => { const items = [...(prev.data.lineItems || [])]; items[index] = { ...items[index], value: Number(e.target.value) }; return { ...prev, data: { ...prev.data, lineItems: items } }; }); }} placeholder="Valor (R$)" aria-label="Valor do item em reais" className="w-full min-w-0 bg-[#070C17] border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white" />
+                        <button type="button" onClick={() => { setProjectFormDirty(true); setProjectModal((prev) => ({ ...prev, data: { ...prev.data, lineItems: (prev.data.lineItems || []).filter((_, i) => i !== index) } })); }} className="px-2 text-rose-400" aria-label="Remover item">×</button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="border-t border-slate-800 pt-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wide text-cyan-300">Campos personalizados</h4>
+                      <button type="button" onClick={() => { setProjectFormDirty(true); setProjectModal((prev) => ({ ...prev, data: { ...prev.data, customFields: [...(prev.data.customFields || []), { name: '', value: '' }] } })); }} className="text-xs font-semibold text-cyan-300">+ Adicionar campo</button>
+                    </div>
+                    {(projectModal.data.customFields || []).map((field, index) => (
+                      <div key={index} className="mt-2 grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto]">
+                        <input value={field.name || ''} onChange={(e) => { setProjectFormDirty(true); setProjectModal((prev) => { const fields = [...(prev.data.customFields || [])]; fields[index] = { ...fields[index], name: e.target.value }; return { ...prev, data: { ...prev.data, customFields: fields } }; }); }} placeholder="Nome do campo" className="w-full min-w-0 bg-[#070C17] border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white" />
+                        <input value={field.value || ''} onChange={(e) => { setProjectFormDirty(true); setProjectModal((prev) => { const fields = [...(prev.data.customFields || [])]; fields[index] = { ...fields[index], value: e.target.value }; return { ...prev, data: { ...prev.data, customFields: fields } }; }); }} placeholder="Valor" className="w-full min-w-0 bg-[#070C17] border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white" />
+                        <button type="button" onClick={() => { setProjectFormDirty(true); setProjectModal((prev) => ({ ...prev, data: { ...prev.data, customFields: (prev.data.customFields || []).filter((_, i) => i !== index) } })); }} className="px-2 text-rose-400" aria-label="Remover campo">×</button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {projectModal.mode === 'edit' && (() => {
+                const stageName = String(projectModal.data.stage || '').toLowerCase();
+                const showOnboarding = stageName.includes('fech') || stageName.includes('onboard') || stageName.includes('fatur') || stageName.includes('conclu');
+                if (!showOnboarding) return null;
+                return (
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-3">
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-wide text-amber-300">Ativação e dados financeiros</h4>
+                      <p className="mt-1 text-[11px] text-slate-400">Disponível nesta etapa de fechamento/onboarding. A senha só é gravada como hash.</p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="text-[11px] text-slate-300">Slug de acesso
+                        <input value={projectModal.data.onboardingSlug || ''} onChange={(e) => { setProjectFormDirty(true); setProjectModal((prev) => ({ ...prev, data: { ...prev.data, onboardingSlug: createSlug(e.target.value) } })); }} className="mt-1 w-full bg-[#070C17] border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white" />
+                      </label>
+                      <label className="text-[11px] text-slate-300">Chave Pix
+                        <input value={projectModal.data.onboardingPixKey || ''} onChange={(e) => { setProjectFormDirty(true); setProjectModal((prev) => ({ ...prev, data: { ...prev.data, onboardingPixKey: e.target.value } })); }} className="mt-1 w-full bg-[#070C17] border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white" />
+                      </label>
+                      <label className="text-[11px] text-slate-300">Senha inicial do portal
+                        <input type="password" value={projectModal.data.onboardingPassword || ''} onChange={(e) => { setProjectFormDirty(true); setProjectModal((prev) => ({ ...prev, data: { ...prev.data, onboardingPassword: e.target.value } })); }} placeholder="Definir senha inicial" className="mt-1 w-full bg-[#070C17] border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white" />
+                      </label>
+                      <label className="text-[11px] text-slate-300">Categoria de despesa
+                        <select value={projectModal.data.onboardingExpenseCategory || ''} onChange={(e) => { setProjectFormDirty(true); setProjectModal((prev) => ({ ...prev, data: { ...prev.data, onboardingExpenseCategory: e.target.value } })); }} className="mt-1 w-full bg-[#070C17] border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white">
+                          <option value="">Selecione...</option>
+                          {categories.saida.map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block text-xs font-semibold uppercase text-slate-300 mb-1">
@@ -4601,16 +4758,9 @@ setLoadingAction('saveRepo');
                   <input
                     type="text"
                     value={companyModal.data.document}
-                    onChange={(e) => {
-                      const formatted =
-                        companyModal.data.personType === 'CNPJ'
-                          ? formatCNPJ(e.target.value)
-                          : formatCPF(e.target.value);
-                      setCompanyModal((prev) => ({
-                        ...prev,
-                        data: { ...prev.data, document: formatted }
-                      }));
-                    }}
+                    onChange={(e) => companyModal.data.personType === 'CNPJ'
+                      ? handleDocumentLookup(e.target.value)
+                      : setCompanyModal((prev) => ({ ...prev, data: { ...prev.data, document: formatCPF(e.target.value) } }))}
                     placeholder={companyModal.data.personType === 'CNPJ' ? '00.000.000/0001-00' : '000.000.000-00'}
                     className="w-full bg-[#070C17] border border-slate-800 rounded-xl px-3.5 py-2 text-sm font-mono text-white"
                   />
@@ -4665,9 +4815,8 @@ setLoadingAction('saveRepo');
 
                 {companyModal.data.personType === 'CNPJ' && (
                   <div>
-                    <label className="block text-xs font-semibold uppercase text-slate-300 mb-1">
-                      Nome Fantasia
-                    </label>
+                    <details>
+                    <summary className="cursor-pointer text-xs font-semibold text-slate-400 mb-1">Nome Fantasia (opcional)</summary>
                     <input
                       type="text"
                       value={companyModal.data.tradeName}
@@ -4684,10 +4833,13 @@ setLoadingAction('saveRepo');
                       }}
                       className="w-full bg-[#070C17] border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white"
                     />
+                    </details>
                   </div>
                 )}
               </div>
 
+              <details className="rounded-xl border border-slate-800 bg-[#060A12] p-3.5 space-y-3">
+                <summary className="cursor-pointer text-xs font-bold uppercase text-slate-300">Complementos opcionais · endereço e ramo de atividade</summary>
               {/* Endereço e CEP com preenchimento automático / manual */}
               <div className="p-3.5 rounded-xl bg-[#060A12] border border-slate-800 space-y-3">
                 <div className="flex items-center justify-between">
@@ -4827,6 +4979,8 @@ setLoadingAction('saveRepo');
                 </div>
               </div>
 
+              </details>
+
               {/* Responsáveis (Múltiplos), E-mail e Telefone */}
               <div className="p-3.5 rounded-xl bg-[#060A12] border border-slate-800 space-y-3">
                 <div className="flex items-center justify-between">
@@ -4854,6 +5008,7 @@ setLoadingAction('saveRepo');
                     <div key={idx} className="flex items-center gap-2">
                       <input
                         type="text"
+                        required={idx === 0}
                         value={resp}
                         onChange={(e) => {
                           const val = e.target.value;
@@ -4900,97 +5055,14 @@ setLoadingAction('saveRepo');
                 </div>
               </div>
 
-              {/* Tipos de Produtos Vinculados (Itens de Linha: Site, Sistema e etc) */}
-              <div className="p-3.5 rounded-xl bg-[#060A12] border border-slate-800 space-y-3">
-                <label className="block text-xs font-bold uppercase text-emerald-400">
-                  Produtos Vinculados (Itens de Linha: Site, Sistema, App, etc.)
-                </label>
-
-                {(companyModal.data.linkedProducts || []).length > 0 && (
-                  <div className="space-y-1.5">
-                    {companyModal.data.linkedProducts.map((prod, idx) => (
-                      <div
-                        key={prod.id || idx}
-                        className="flex items-center justify-between bg-[#0B1221] border border-slate-800 rounded-xl px-3 py-2 text-xs"
-                      >
-                        <div>
-                          <span className="font-bold text-cyan-300">{prod.type}</span>
-                          {prod.description && (
-                            <span className="text-slate-300"> — {prod.description}</span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCompanyModal((prev) => ({
-                              ...prev,
-                              data: {
-                                ...prev.data,
-                                linkedProducts: prev.data.linkedProducts.filter((_, i) => i !== idx)
-                              }
-                            }))
-                          }
-                          className="text-rose-400 hover:underline text-[11px]"
-                        >
-                          Remover
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-                  <select
-                    value={newProductTypeInput}
-                    onChange={(e) => setNewProductTypeInput(e.target.value)}
-                    className="sm:col-span-2 bg-[#0B1221] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
-                  >
-                    <option value="Sistema">Sistema</option>
-                    <option value="Site">Site</option>
-                    <option value="Aplicativo Mobile">Aplicativo Mobile</option>
-                    <option value="E-commerce">E-commerce</option>
-                    <option value="API / Integração">API / Integração</option>
-                    <option value="Infraestrutura / Cloud">Infraestrutura / Cloud</option>
-                    <option value="Design / UI & UX">Design / UI & UX</option>
-                    <option value="Consultoria / Squad">Consultoria / Squad</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={newProductDescInput}
-                    onChange={(e) => setNewProductDescInput(e.target.value)}
-                    placeholder="Especificação ou nome do item (Ex: ERP Web, Landing Page)..."
-                    className="sm:col-span-2 bg-[#0B1221] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const desc = newProductDescInput.trim() || newProductTypeInput;
-                      setCompanyModal((prev) => ({
-                        ...prev,
-                        data: {
-                          ...prev.data,
-                          linkedProducts: [
-                            ...(prev.data.linkedProducts || []),
-                            { id: 'lp_' + Date.now(), type: newProductTypeInput, description: desc }
-                          ]
-                        }
-                      }));
-                      setNewProductDescInput('');
-                    }}
-                    className="px-3 py-2 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold"
-                  >
-                    + Adicionar Item
-                  </button>
-                </div>
-              </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold uppercase text-slate-300 mb-1">
-                    E-mail
+                    E-mail do responsável (opcional se houver WhatsApp)
                   </label>
                   <input
-                    type="email"
+                      type="email"
+                      required={!companyModal.data.phone}
                     value={companyModal.data.email}
                     onChange={(e) =>
                       setCompanyModal((prev) => ({
@@ -5003,10 +5075,11 @@ setLoadingAction('saveRepo');
                 </div>
                 <div>
                   <label className="block text-xs font-semibold uppercase text-slate-300 mb-1">
-                    Telefone / Contato
+                    WhatsApp do responsável (opcional se houver e-mail)
                   </label>
                   <input
-                    type="text"
+                      type="text"
+                      required={!companyModal.data.email}
                     value={companyModal.data.phone}
                     onChange={(e) =>
                       setCompanyModal((prev) => ({
@@ -5020,84 +5093,7 @@ setLoadingAction('saveRepo');
                 </div>
               </div>
 
-              {/* Senha inicial, Slug, Chave Pix e Categoria de Despesa Padrão */}
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-slate-300 mb-1">
-                    Senha Inicial Portal
-                  </label>
-                  <input
-                    type="password"
-                    value={companyModal.data.initialPassword || ''}
-                    onChange={(e) =>
-                      setCompanyModal((prev) => ({
-                        ...prev,
-                        data: { ...prev.data, initialPassword: e.target.value }
-                      }))
-                    }
-                    placeholder={
-                      companyModal.data.hasSavedPassword
-                        ? '•••••••• (Salva com segurança)'
-                        : 'Definir senha inicial'
-                    }
-                    className="w-full bg-[#070C17] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-slate-300 mb-1">
-                    Slug da Empresa
-                  </label>
-                  <input
-                    type="text"
-                    value={companyModal.data.slug}
-                    onChange={(e) =>
-                      setCompanyModal((prev) => ({
-                        ...prev,
-                        data: { ...prev.data, slug: createSlug(e.target.value) }
-                      }))
-                    }
-                    className="w-full bg-[#070C17] border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-cyan-300"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-slate-300 mb-1">
-                    Chave Pix
-                  </label>
-                  <input
-                    type="text"
-                    value={companyModal.data.pixKey}
-                    onChange={(e) =>
-                      setCompanyModal((prev) => ({
-                        ...prev,
-                        data: { ...prev.data, pixKey: e.target.value }
-                      }))
-                    }
-                    className="w-full bg-[#070C17] border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-emerald-400"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-slate-300 mb-1">
-                    Categoria Despesa Padrão
-                  </label>
-                  <select
-                    value={companyModal.data.defaultExpenseCategory}
-                    onChange={(e) =>
-                      setCompanyModal((prev) => ({
-                        ...prev,
-                        data: { ...prev.data, defaultExpenseCategory: e.target.value }
-                      }))
-                    }
-                    className="w-full bg-[#070C17] border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white"
-                  >
-                    {categories.saida.map((c) => (
-                      <option key={c.id} value={c.name}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
+              <details className="rounded-xl border border-slate-800 bg-[#060A12] p-3.5 space-y-3">
               {/* Quem conseguiu o cliente? (Usuário cadastrado ou Pessoa Externa) */}
               <div className="p-3.5 rounded-xl bg-[#060A12] border border-slate-800 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -5166,6 +5162,7 @@ setLoadingAction('saveRepo');
                   />
                 )}
               </div>
+              </details>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
                 <button

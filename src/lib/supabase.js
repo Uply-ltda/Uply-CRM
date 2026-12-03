@@ -265,6 +265,8 @@ export function mapProjetoFromDb(p) {
     deadline: p.prazo_estimado || '',
     value: Number(p.valor) || 0,
     description: p.descricao_escopo || '',
+    lineItems: Array.isArray(p.itens_negocio) ? p.itens_negocio : [],
+    customFields: Array.isArray(p.campos_personalizados) ? p.campos_personalizados : [],
   };
 }
 

@@ -35,6 +35,12 @@ async function handleUpdateProject(request, context, { session, db }) {
   if (body?.description !== undefined || body?.descricao_escopo !== undefined) {
     updateFields.descricao_escopo = body.description ?? body.descricao_escopo ?? null;
   }
+  if (body?.lineItems !== undefined) {
+    updateFields.itens_negocio = Array.isArray(body.lineItems) ? body.lineItems : [];
+  }
+  if (body?.customFields !== undefined) {
+    updateFields.campos_personalizados = Array.isArray(body.customFields) ? body.customFields : [];
+  }
 
   if (body?.stageId !== undefined || body?.etapa_id !== undefined) {
     const stageId = body.stageId || body.etapa_id;
@@ -63,7 +69,7 @@ async function handleUpdateProject(request, context, { session, db }) {
     .eq('id', id)
     .eq('eliminado', false)
     .select(
-      'id, nome, empresa_id, responsavel_id, etapa_id, etapa_nome, prazo_estimado, valor, descricao_escopo, eliminado'
+      'id, nome, empresa_id, responsavel_id, etapa_id, etapa_nome, prazo_estimado, valor, descricao_escopo, itens_negocio, campos_personalizados, eliminado'
     )
     .single();
 
